@@ -1,10 +1,23 @@
-# SSH Proxy Android preview 0.4.0
+<img src="docs/ssh-proxy-android.svg" width="96" height="96" alt="SSH Proxy Android logo" align="right">
 
-A standalone Android companion to [mmgghh/ssh-proxy](https://github.com/mmgghh/ssh-proxy). No Termux is needed. Android VPN consent is required only in VPN mode. It uses Android Java and the mwiede JSch library rather than the desktop Go binary.
+# SSH Proxy for Android
+
+Use your SSH server as a TCP VPN or local SOCKS5 proxy on Android. No Termux, root access, or server-side VPN installation is needed. This is the Android companion to the [SSH Proxy CLI](https://github.com/mmgghh/ssh-proxy).
+
+**Android 9 or later · Preview**
+
+- Route all apps, only selected apps, or all apps except those you select.
+- Connect directly or through one SSH jump host. Included apps stay blocked while SSH reconnects.
+- Save multiple profiles, export connection settings, and store encrypted private-key copies on the device.
+- VPN mode carries TCP and ordinary DNS, not general UDP. It is not Android Always-on lockdown.
+
+## Install
+
+Build a signed preview APK using the steps below, or use a preview APK supplied by the maintainer. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
 
 ## Use it
 
-1. Install the APK and open **SSH Proxy Preview**. It is an in-place update when the previous preview was installed from the APK delivered here.
+1. Install the APK and open **SSH Proxy**. It is an in-place update when the previous preview was installed with the same signing key.
 2. Tap **Add profile**. Name it, enter the connection below, and save:
 
    ```text

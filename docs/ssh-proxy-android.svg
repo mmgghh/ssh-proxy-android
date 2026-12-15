@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-labelledby="name">
+  <title id="name">SSH Proxy Android: a secure tunnel</title>
+  <rect x="2" y="2" width="104" height="104" rx="26" fill="#0B1725"/>
+  <path d="M54 23l28 11v19c0 14-13 25-28 33-15-8-28-19-28-33V34z" fill="#142637" stroke="#60E4D0" stroke-width="4" stroke-linejoin="round"/>
+  <path d="m43 63 11-13h16m-7-7 7 7-7 7" fill="none" stroke="#E9FDFA" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="43" cy="63" r="4" fill="#F8AF67"/>
+</svg>

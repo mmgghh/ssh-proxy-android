@@ -1,0 +1,4 @@
+<resources>
+    <color name="launcher_background">#0B1725</color>
+    <item type="mipmap" name="ic_launcher">@drawable/ic_launcher_legacy</item>
+</resources>
