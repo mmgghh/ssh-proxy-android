@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ir.mmgghh.sshproxy.test">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
+    <application android:label="SSH Proxy Test"/>
+    <instrumentation android:name="ir.mmgghh.sshproxy.test.DeviceSmoke" android:targetPackage="ir.mmgghh.sshproxy"/>
+</manifest>

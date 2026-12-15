@@ -1,0 +1,54 @@
+# SSH Proxy Android preview 0.4.0
+
+A standalone Android companion to [mmgghh/ssh-proxy](https://github.com/mmgghh/ssh-proxy). No Termux is needed. Android VPN consent is required only in VPN mode. It uses Android Java and the mwiede JSch library rather than the desktop Go binary.
+
+## Use it
+
+1. Install the APK and open **SSH Proxy Preview**. It is an in-place update when the previous preview was installed from the APK delivered here.
+2. Tap **Add profile**. Name it, enter the connection below, and save:
+
+   ```text
+   user@server.example.com
+   ssh -J jumpuser@gateway.example.com:2222 -p 50500 user@server.example.com
+   ssh -NT -J jumpuser@gateway.example.com -D 127.0.0.1:1080 user@server.example.com
+   ```
+
+   Use actual hostnames and usernames, not aliases from a desktop SSH config. If you omit the jump username, the app uses the destination username. You can save multiple profiles and connect one at a time. Choose password or a private-key file separately for each endpoint. Use **Copy key into app** to save an encrypted app-private copy; passwords and passphrases are not written to disk.
+3. Tap the profile and select a connection mode. The app shows an SSH host-key fingerprint the first time it contacts each endpoint. Verify the fingerprint against a trusted console or administrator, then tap **Trust and connect**. With a jump host, the jump and destination are verified separately. If a previously trusted key changes, the app stops instead of silently accepting it. Use **Edit → Forget verified host keys** only after independently confirming a legitimate rotation; forgetting affects all profiles using those endpoints.
+4. In **Local SOCKS5 only** mode, configure a SOCKS5-capable app to use `127.0.0.1` and the displayed port. Enable SOCKS remote DNS if available. The listener binds to loopback, is unauthenticated, and is available to other apps on the phone while connected. Only TCP CONNECT is supported.
+5. The foreground service retries network failures at 2, 4, 8, 16, then at most 30 seconds; once the tunnel is stable for 30 seconds, it resets the delay. It will not keep trying known authentication, host trust, or local port errors. Tap **Disconnect** in the app or notification to stop retries. It does not survive a force-stop or reboot.
+
+The preview supports one jump host, not arbitrary OpenSSH options, ProxyCommand, LAN listeners, general UDP relay, or local/reverse forwarding.
+
+
+## TCP VPN
+
+Tap any saved profile and choose **VPN: all apps**, **VPN: only selected apps**, or **VPN: exclude selected apps**. The app picker lists launchable apps; the all-apps option covers background traffic as well. Android permits one active VPN per user/profile. Only approve the Android prompt if replacing any running VPN is intended.
+
+The app routes IPv4 and IPv6 TCP through the final SSH server, including when you use a jump host. The server must allow SSH TCP forwarding; it does not need a VPN service. Android's ordinary DNS queries to the configured resolvers (1.1.1.1 and 1.0.0.1) are converted to DNS over TCP through SSH. Other UDP, including QUIC and most voice or gaming media, is not forwarded. Resolving the SSH entry hostname itself uses the underlying network so the tunnel can reconnect; using an IP literal avoids that lookup. A resolver must be reachable over TCP from the SSH exit host. Only the Android-to-SSH segment is encrypted by SSH.
+
+Apps covered by the VPN remain routed into it during automatic SSH retries; traffic does not fall back to the regular network during that time. Apps outside the VPN scope always use their normal connection. This is not Android Always-on lockdown: explicitly disconnecting, revoking Android permission, force-stopping the app, or a terminal failure can return the device to normal routing. The old SOCKS-only mode remains available and does not change Android routes.
+
+## Profiles and private key copies
+
+Use **Export profiles** to create a JSON backup and **Import profiles** to add it back. The file contains profile names, SSH hostnames and usernames, jump configuration, and SOCKS ports. It does not contain passwords, passphrases, keys, file references, or saved host trust. Import leaves existing profiles intact, skips duplicates, and renames a different profile if its name is already in use.
+
+In **Edit profile**, choose **Copy destination key into app** or **Copy jump host key into app**. Choose the private key in Android’s picker, then tap **Save**. The app preserves any encryption on the original key and additionally encrypts the stored copy with an app-specific key in Android KeyStore. It reads the stored copy without shared-storage permissions. For a profile created in an older build, **Copy existing key** migrates the previously selected file, if it is still accessible. Existing external references are otherwise unchanged.
+
+Connect with the saved profile before removing the original. The app never deletes the original file. Uninstalling or clearing app data removes the app’s copies; keep a separate encrypted key backup. Replacing or removing a saved key removes its private copy when it is no longer used by a profile. No passwords or key passphrases are stored.
+
+## Ed25519 on Android
+
+The APK explicitly uses the SSH library’s bundled Bouncy Castle adapters for EdDSA signing and host-key verification rather than relying on Android’s Java security provider for these algorithms. The original host-key pins remain enforced. If an upgrade offers a different server host key, verify the fingerprint with a trusted source before resetting the pin.
+
+## Diagnose a failed login
+
+After attempting a connection, tap **Diagnostics → Copy log**. The report separates the jump and destination. It shows whether Android opened the key, whether it parsed and unlocked, which login method JSch tried, and whether the server accepted the key probe and signed login. It excludes server addresses, usernames, filenames, pinned fingerprints, key material, credentials and arbitrary server messages. The latest attempt stays in memory only; use Copy log to keep or share it.
+
+## Rebuild and test
+
+Requires Java 21, Eclipse ECJ 3.40.0, Android SDK Platform 35 and Build Tools 35.0.0, the mwiede JSch 2.28.9 JAR, Bouncy Castle bcprov-jdk18on 1.87, and unzip/zip and keytool. Get the pinned [hev-socks5-tunnel 2.21.0 AAR](https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar); the build checks its SHA-256 against `vendor/hev.sha256`. Set `ANDROID_JAR`, `BUILD_TOOLS`, `ECJ_JAR`, `JSCH_JAR`, `BCPROV_JAR`, and `HEV_AAR` to absolute paths, then run `./build.sh`. Keep your own debug keystore across rebuilds for seamless updates. This bundle does not include the build machine’s keystore.
+
+On a JVM with the JSch, Bouncy Castle, and org.json JARs available, compile `Diagnostics`, `Endpoint`, `Profile`, `ProfileBackup`, `KeyVault`, `Reconnect`, `ConnectionLoop`,  `DnsTcpRelay`, and `Tunnel` from `src/ir/mmgghh/sshproxy/` and the top-level Java files in `tests/` into a temporary classes directory. Run `java -cp "<classes>:<jsch-jar>:<bcprov-jar>:<json-jar>" ir.mmgghh.sshproxy.RouteSmoke`, then `python tests/smoke.py "<classes>:<jsch-jar>:<bcprov-jar>:<json-jar>"` with Paramiko and curl installed. Run `ir.mmgghh.sshproxy.VaultBackupSmoke` on the same classpath for vault and export tests. Tests use disposable keys and local endpoints. `tests/device/` contains the separate Android instrumentation sources and SSH fixture.
+
+The VPN packet bridge uses hev-socks5-tunnel 2.21.0 ([source and build](https://github.com/heiher/hev-socks5-tunnel/tree/74a76b9eca60f34b72f333f8664d353a0c9adf20)), pinned by binary digest. Its notices and those of its bundled components are in `vendor/`. `DnsTcpRelaySmoke` checks DNS framing and rejection of other UDP locally. `tests/device/VpnSmoke.java` and `vpn_fixture.py` exercise the installed Android service with a disposable jump host and separate direct/routed HTTP responses.

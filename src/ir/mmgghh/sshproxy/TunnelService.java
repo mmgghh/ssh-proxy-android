@@ -1,0 +1,192 @@
+package ir.mmgghh.sshproxy;
+
+import android.app.*;
+import android.content.*;
+import android.os.*;
+import android.net.*;
+import java.net.*;
+import java.io.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public final class TunnelService extends VpnService {
+    private static final String STOP = "ir.mmgghh.sshproxy.STOP";
+    private static final String CHANNEL = "ssh-tunnel";
+    static volatile String status = "Not connected";
+    static volatile boolean busy;
+    static volatile Config pending;
+    static volatile Approval approval;
+    static final Diagnostics trace = new Diagnostics();
+    private final ConnectionLoop connection = new ConnectionLoop(trace);
+    private volatile boolean destroyed;
+    private volatile VpnBridge bridge;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    static final class Config {
+        final Profile profile;
+        final Tunnel.Login destination, jump;
+        final VpnBridge.Scope scope;
+        Config(Profile p, Tunnel.Login dest, Tunnel.Login jump, VpnBridge.Scope scope) {
+            profile = p; destination = dest; this.jump = jump; this.scope = scope;
+        }
+        void erase() { destination.erase(); if (jump != null) jump.erase(); }
+    }
+    static final class Approval {
+        final Endpoint endpoint;
+        final String role, fingerprint;
+        private final CountDownLatch decision = new CountDownLatch(1);
+        private final AtomicBoolean decided = new AtomicBoolean();
+        volatile boolean accepted;
+        Approval(Endpoint endpoint, String role, String fingerprint) {
+            this.endpoint = endpoint; this.role = role; this.fingerprint = fingerprint;
+        }
+        void finish(boolean ok) {
+            if (decided.compareAndSet(false,true)) { accepted = ok; decision.countDown(); }
+        }
+        boolean await() throws InterruptedException { return decision.await(3, TimeUnit.MINUTES) && accepted; }
+    }
+
+    @Override public IBinder onBind(Intent intent) { return super.onBind(intent); }
+
+    @Override public void onRevoke() { main.post(this::stopSelf); }
+    private final Runnable monitor = new Runnable() {
+        public void run() {
+            if (destroyed || !busy) return;
+            VpnBridge active = bridge;
+            if (active != null && !active.running()) {
+                trace.add("VPN","Android packet bridge stopped");
+                publish("VPN packet bridge stopped. Reconnect to restart it.");
+                new Thread(connection::stop, "vpn-stop").start();
+                return;
+            }
+            main.postDelayed(this,1000);
+        }
+    };
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent != null && STOP.equals(intent.getAction())) {
+            stopSelf(); return START_NOT_STICKY;
+        }
+        if (busy) return START_NOT_STICKY;
+        Config cfg = pending;
+        pending = null;
+        if (cfg == null) { stopSelf(); return START_NOT_STICKY; }
+        busy = true;
+        status = "Connecting " + cfg.profile.name + "…";
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "SSH tunnel", NotificationManager.IMPORTANCE_LOW));
+        startForeground(1, notification(status));
+        if (cfg.scope != null) main.postDelayed(monitor,1000);
+        new Thread(() -> run(cfg), "ssh-tunnel").start();
+        return START_NOT_STICKY;
+    }
+    private void run(Config cfg) {
+        String outcome;
+        try {
+            if (cfg.scope == null) outcome = connection.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,this::publish);
+            else try (VpnBridge vpn = new VpnBridge(this,cfg.scope)) {
+                if (destroyed) return;
+                bridge = vpn;
+                trace.add("VPN","TCP VPN routes established");
+                outcome = connection.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,
+                    this::publish,outsideSocket(),vpn.local,vpn.token);
+            }
+        } catch (IOException | RuntimeException | LinkageError e) {
+            trace.add("VPN","Could not establish Android VPN");
+            outcome = e instanceof IOException ? e.getMessage() : "Android VPN could not start.";
+        } finally { bridge = null; cfg.erase(); }
+        final String result = outcome;
+        main.post(() -> {
+            if (destroyed) return;
+            status = result; busy = false; stopSelf();
+        });
+    }
+
+    private com.jcraft.jsch.SocketFactory outsideSocket() {
+        return new com.jcraft.jsch.SocketFactory() {
+            @Override public Socket createSocket(String host, int port) throws IOException {
+                ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                Network network = cm.getActiveNetwork();
+                NetworkCapabilities cap = network == null ? null : cm.getNetworkCapabilities(network);
+                if (cap == null || !cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                    network = null;
+                    for (Network candidate : cm.getAllNetworks()) {
+                        NetworkCapabilities nc = cm.getNetworkCapabilities(candidate);
+                        if (nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                            && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                            if (network == null) network = candidate;
+                            if (nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) { network = candidate; break; }
+                        }
+                    }
+                }
+                InetAddress[] addresses;
+                // Numeric endpoints require no lookups; hostname bootstrap uses only the physical network.
+                if (host.matches("[0-9.]+") || host.indexOf(':') >= 0) addresses = new InetAddress[]{InetAddress.getByName(host)};
+                else if (network != null) addresses = network.getAllByName(host);
+                else throw new IOException("No underlying network for SSH hostname");
+                IOException last = new IOException("SSH connection unavailable");
+                for (InetAddress ip : addresses) {
+                    Socket socket = new Socket();
+                    try {
+                        socket.bind(new InetSocketAddress(0));
+                        if (!protect(socket)) throw new IOException("Could not protect SSH socket from VPN loop");
+                        if (network != null && !ip.isLoopbackAddress()) network.bindSocket(socket);
+                        socket.connect(new InetSocketAddress(ip,port),Tunnel.TIMEOUT);
+                        return socket;
+                    } catch (IOException e) {
+                        try { socket.close(); } catch (IOException ignored) {}
+                        last = e;
+                    }
+                }
+                throw last;
+            }
+            @Override public InputStream getInputStream(Socket socket) throws IOException { return socket.getInputStream(); }
+            @Override public OutputStream getOutputStream(Socket socket) throws IOException { return socket.getOutputStream(); }
+        };
+    }
+
+    private boolean checkTrust(Endpoint endpoint, String role, String presented) {
+        if (destroyed) return false;
+        SharedPreferences keys = getSharedPreferences("verified-hosts", MODE_PRIVATE);
+        String existing = keys.getString(endpoint.key(), null);
+        if (existing != null) return existing.equals(presented);
+        Approval request = new Approval(endpoint, role, presented);
+        approval = request;
+        publish("Verify the " + role.toLowerCase(java.util.Locale.ROOT) + " host key in the app");
+        try {
+            if (!request.await() || destroyed) return false;
+            return keys.edit().putString(endpoint.key(),presented).commit();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); return false;
+        } finally {
+            if (approval == request) approval = null;
+        }
+    }
+    private void publish(String text) {
+        main.post(() -> {
+            if (destroyed || !busy) return;
+            status = text;
+            getSystemService(NotificationManager.class).notify(1, notification(text));
+        });
+    }
+    private Notification notification(String msg) {
+        int f = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class), f);
+        PendingIntent stop = PendingIntent.getService(this, 2, new Intent(this, TunnelService.class).setAction(STOP), f);
+        return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("SSH Proxy").setContentText(msg).setContentIntent(open).setOngoing(true)
+            .addAction(new Notification.Action.Builder(null, "Disconnect", stop).build()).build();
+    }
+    @Override public void onDestroy() {
+        destroyed = true;
+        main.removeCallbacks(monitor);
+        Approval a = approval;
+        if (a != null) a.finish(false);
+        new Thread(connection::stop, "ssh-close").start();
+        if (busy) status = "Disconnected";
+        busy = false;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        super.onDestroy();
+    }
+}
