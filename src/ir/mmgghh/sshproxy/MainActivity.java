@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
         label(form, "Saved SSH profiles");
         status = label(form, TunnelService.status);
         stop = button(form, "Disconnect");
-        stop.setOnClickListener(v -> stopService(new Intent(this, TunnelService.class)));
+        stop.setOnClickListener(v -> startService(new Intent(this, TunnelService.class).setAction(TunnelService.STOP)));
         diagnostics = button(form, "Diagnostics");
         diagnostics.setOnClickListener(v -> showDiagnostics());
         button(form, "Add profile").setOnClickListener(v -> edit(-1));

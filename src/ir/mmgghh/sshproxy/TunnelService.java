@@ -11,14 +11,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class TunnelService extends VpnService {
-    private static final String STOP = "ir.mmgghh.sshproxy.STOP";
+    static final String STOP = "ir.mmgghh.sshproxy.STOP";
     private static final String CHANNEL = "ssh-tunnel";
     static volatile String status = "Not connected";
     static volatile boolean busy;
     static volatile Config pending;
     static volatile Approval approval;
     static final Diagnostics trace = new Diagnostics();
-    private final ConnectionLoop connection = new ConnectionLoop(trace);
+    private volatile ConnectionLoop connection;
+    private volatile String stopReason;
     private volatile boolean destroyed;
     private volatile VpnBridge bridge;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -49,15 +50,14 @@ public final class TunnelService extends VpnService {
 
     @Override public IBinder onBind(Intent intent) { return super.onBind(intent); }
 
-    @Override public void onRevoke() { main.post(this::stopSelf); }
+    @Override public void onRevoke() { main.post(() -> requestStop("Android revoked VPN permission.")); }
     private final Runnable monitor = new Runnable() {
         public void run() {
-            if (destroyed || !busy) return;
+            if (destroyed || !busy || stopReason != null) return;
             VpnBridge active = bridge;
             if (active != null && !active.running()) {
                 trace.add("VPN","Android packet bridge stopped");
-                publish("VPN packet bridge stopped. Reconnect to restart it.");
-                new Thread(connection::stop, "vpn-stop").start();
+                requestStop("VPN packet bridge stopped. Reconnect to restart it.");
                 return;
             }
             main.postDelayed(this,1000);
@@ -66,30 +66,47 @@ public final class TunnelService extends VpnService {
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent != null && STOP.equals(intent.getAction())) {
-            stopSelf(); return START_NOT_STICKY;
+            requestStop("Disconnected");
+            return START_NOT_STICKY;
         }
         if (busy) return START_NOT_STICKY;
         Config cfg = pending;
         pending = null;
         if (cfg == null) { stopSelf(); return START_NOT_STICKY; }
+        stopReason = null;
+        final ConnectionLoop run = new ConnectionLoop(trace);
+        connection = run;
         busy = true;
         status = "Connecting " + cfg.profile.name + "…";
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "SSH tunnel", NotificationManager.IMPORTANCE_LOW));
         startForeground(1, notification(status));
         if (cfg.scope != null) main.postDelayed(monitor,1000);
-        new Thread(() -> run(cfg), "ssh-tunnel").start();
+        new Thread(() -> run(cfg,run), "ssh-tunnel").start();
         return START_NOT_STICKY;
     }
-    private void run(Config cfg) {
+    private void requestStop(String reason) {
+        if (!busy) { stopSelf(); return; }
+        if (stopReason != null) return;
+        stopReason = reason;
+        status = "Disconnecting…";
+        Approval request = approval;
+        if (request != null) request.finish(false);
+        ConnectionLoop active = connection;
+        // Android binds the VpnService while the TUN interface is up. Close the
+        // connection and release the TUN before waiting for onDestroy().
+        if (active != null) new Thread(active::stop,"ssh-close").start();
+    }
+
+    private void run(Config cfg, ConnectionLoop run) {
         String outcome;
         try {
-            if (cfg.scope == null) outcome = connection.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,this::publish);
+            if (cfg.scope == null) outcome = run.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,this::publish);
             else try (VpnBridge vpn = new VpnBridge(this,cfg.scope)) {
                 if (destroyed) return;
                 bridge = vpn;
                 trace.add("VPN","TCP VPN routes established");
-                outcome = connection.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,
+                outcome = run.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,
                     this::publish,outsideSocket(),vpn.local,vpn.token);
             }
         } catch (IOException | RuntimeException | LinkageError e) {
@@ -99,7 +116,10 @@ public final class TunnelService extends VpnService {
         final String result = outcome;
         main.post(() -> {
             if (destroyed) return;
-            status = result; busy = false; stopSelf();
+            connection = null;
+            status = stopReason == null ? result : stopReason;
+            busy = false;
+            stopSelf();
         });
     }
 
@@ -147,7 +167,7 @@ public final class TunnelService extends VpnService {
     }
 
     private boolean checkTrust(Endpoint endpoint, String role, String presented) {
-        if (destroyed) return false;
+        if (destroyed || stopReason != null) return false;
         SharedPreferences keys = getSharedPreferences("verified-hosts", MODE_PRIVATE);
         String existing = keys.getString(endpoint.key(), null);
         if (existing != null) return existing.equals(presented);
@@ -165,7 +185,7 @@ public final class TunnelService extends VpnService {
     }
     private void publish(String text) {
         main.post(() -> {
-            if (destroyed || !busy) return;
+            if (destroyed || !busy || stopReason != null) return;
             status = text;
             getSystemService(NotificationManager.class).notify(1, notification(text));
         });
@@ -183,7 +203,8 @@ public final class TunnelService extends VpnService {
         main.removeCallbacks(monitor);
         Approval a = approval;
         if (a != null) a.finish(false);
-        new Thread(connection::stop, "ssh-close").start();
+        ConnectionLoop active = connection;
+        if (active != null) new Thread(active::stop, "ssh-close").start();
         if (busy) status = "Disconnected";
         busy = false;
         stopForeground(STOP_FOREGROUND_REMOVE);

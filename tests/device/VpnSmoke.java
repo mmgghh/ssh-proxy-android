@@ -101,8 +101,8 @@ public final class VpnSmoke extends Instrumentation {
         statusHas("TCP VPN connected");
     }
     private void stopVpn() throws Exception {
-        app.stopService(intent());
-        long end=System.currentTimeMillis()+5000;
+        app.startService(intent().setAction(PKG + ".STOP"));
+        long end=System.currentTimeMillis()+15000;
         Field bridge=field(type("TunnelService"),"busy");
         while(System.currentTimeMillis()<end) {
             if(!bridge.getBoolean(null) && !activeVpn()) { Thread.sleep(800);return; }
@@ -155,12 +155,19 @@ public final class VpnSmoke extends Instrumentation {
             statusHas("TCP VPN connected");
             if(!http("10.0.2.2",9000).endsWith("ROUTED"))throw new AssertionError("Proxy did not recover");
             stopVpn();
+            state("Reconnect succeeded; testing Disconnect and app selections.");
             launch(1,Collections.singleton(PKG));
             if(!http("10.0.2.2",9000).endsWith("ROUTED"))throw new AssertionError("Included app not routed");
             stopVpn();
             launch(2,Collections.singleton(PKG));
             if(activeVpn())throw new AssertionError("Excluded app still has VPN as default");
             if(direct && (!http("10.0.2.2",9000).endsWith("DIRECT") || !udp(4000)))throw new AssertionError("Excluded app not direct");
-        } finally { control(true); stopVpn(); }
+        } catch (Exception | AssertionError failure) {
+            try { control(true); stopVpn(); }
+            catch (Exception | AssertionError cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+        control(true);
+        stopVpn();
     }
 }
