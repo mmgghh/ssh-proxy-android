@@ -1,0 +1,1 @@
+Fewer idle checks, a static MG notification icon, and unchanged SSH keepalives and reconnect behavior.

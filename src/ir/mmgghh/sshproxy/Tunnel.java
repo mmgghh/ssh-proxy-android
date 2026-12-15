@@ -186,7 +186,7 @@ final class Tunnel implements AutoCloseable {
             if (shared == null) listener = server;
             try { if (shared == null) server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), localPort), LIMIT); }
             catch (BindException e) { throw new Permanent("Local SOCKS port is already in use.", e); }
-            server.setSoTimeout(1000);
+            server.setSoTimeout(2000);
             trace.add("Tunnel",shared == null ? "Local SOCKS5 listener started" : "SSH connected for TCP VPN and DNS");
             ready.accept(shared == null ? "SOCKS5 active on 127.0.0.1:" + server.getLocalPort()
                 : "TCP VPN connected");

@@ -30,12 +30,13 @@ public final class MainActivity extends Activity {
     private Saved consentProfile;
     private VpnBridge.Scope consentScope;
     private static final String BACKUP_NAME = "ssh-proxy-profiles.json";
-    private boolean starting, askedNotifications;
+    private boolean starting, askedNotifications, observing;
     private AlertDialog trustDialog;
     private TunnelService.Approval visibleApproval;
     private final Runnable render = new Runnable() {
         public void run() {
-            status.setText(TunnelService.status);
+            if (!observing) return;
+            if (!TunnelService.status.contentEquals(status.getText())) status.setText(TunnelService.status);
             boolean busy = TunnelService.busy || TunnelService.pending != null || starting;
             for (Button b : connects) b.setEnabled(!busy);
             stop.setEnabled(TunnelService.busy);
@@ -46,7 +47,6 @@ public final class MainActivity extends Activity {
                 visibleApproval = a;
                 if (a != null) showApproval(a);
             }
-            ui.postDelayed(this, 250);
         }
     };
     private static final class Saved {
@@ -160,6 +160,7 @@ public final class MainActivity extends Activity {
                 + " · :" + s.p.localPort);
             button(list,"Edit " + s.p.name).setOnClickListener(v -> edit(index));
         }
+        render.run();
     }
 
     private final class AuthEditor {
@@ -444,6 +445,7 @@ public final class MainActivity extends Activity {
         starting = true;
         TunnelService.trace.reset();
         TunnelService.trace.add("App","Starting connection on Android API " + Build.VERSION.SDK_INT);
+        render.run();
         new Thread(() -> {
             byte[] d = null, j = null;
             String reading = "Destination";
@@ -457,10 +459,11 @@ public final class MainActivity extends Activity {
                     s.p.jump == null ? null : new Tunnel.Login(s.p.jump,js,j),scope);
                 ui.post(() -> {
                     starting = false;
-                    if (isDestroyed() || TunnelService.busy || TunnelService.pending != null) { cfg.erase(); return; }
+                    if (isDestroyed() || TunnelService.busy || TunnelService.pending != null) { cfg.erase(); render.run(); return; }
                     TunnelService.pending = cfg;
+                    render.run();
                     try { startForegroundService(new Intent(this,TunnelService.class)); }
-                    catch (RuntimeException e) { TunnelService.pending = null; cfg.erase(); TunnelService.trace.add("App","Android could not start the tunnel service"); toast("Could not start the tunnel."); return; }
+                    catch (RuntimeException e) { TunnelService.pending = null; cfg.erase(); TunnelService.trace.add("App","Android could not start the tunnel service"); render.run(); toast("Could not start the tunnel."); return; }
                     if (Build.VERSION.SDK_INT >= 33 && !askedNotifications
                         && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                         askedNotifications = true;
@@ -476,6 +479,7 @@ public final class MainActivity extends Activity {
                     starting = false;
                     if (!isDestroyed()) {
                         TunnelService.status = role + " key file could not be read. Choose it again in Edit profile.";
+                        render.run();
                         toast(TunnelService.status);
                     }
                 });
@@ -522,7 +526,16 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Reject",(d,w) -> a.finish(false)).setOnCancelListener(d -> a.finish(false)).show();
     }
     private void toast(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
-    @Override protected void onResume() { super.onResume(); ui.post(render); }
-    @Override protected void onPause() { ui.removeCallbacks(render); super.onPause(); }
+    @Override protected void onResume() {
+        super.onResume();
+        observing = true;
+        TunnelService.observe(render);
+        render.run();
+    }
+    @Override protected void onPause() {
+        observing = false;
+        TunnelService.unobserve(render);
+        super.onPause();
+    }
     @Override protected void onDestroy() { if (trustDialog != null) trustDialog.dismiss(); if (editorDialog != null) editorDialog.dismiss(); super.onDestroy(); }
 }

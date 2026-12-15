@@ -6,6 +6,9 @@ import android.os.*;
 import android.net.*;
 import java.net.*;
 import java.io.*;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -13,6 +16,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class TunnelService extends VpnService {
     static final String STOP = "ir.mmgghh.sshproxy.STOP";
     private static final String CHANNEL = "ssh-tunnel";
+    private static final int VPN_HEALTH_INTERVAL_MS = 5000;
+    // Main-thread only: activities register only while resumed. No UI polling.
+    private static final Set<Runnable> observers = new LinkedHashSet<>();
+    static void observe(Runnable listener) { observers.add(listener); }
+    static void unobserve(Runnable listener) { observers.remove(listener); }
+    private static void notifyUi() {
+        for (Runnable listener : new ArrayList<>(observers)) listener.run();
+    }
     static volatile String status = "Not connected";
     static volatile boolean busy;
     static volatile Config pending;
@@ -60,7 +71,7 @@ public final class TunnelService extends VpnService {
                 requestStop("VPN packet bridge stopped. Reconnect to restart it.");
                 return;
             }
-            main.postDelayed(this,1000);
+            main.postDelayed(this,VPN_HEALTH_INTERVAL_MS);
         }
     };
 
@@ -82,6 +93,7 @@ public final class TunnelService extends VpnService {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "SSH tunnel", NotificationManager.IMPORTANCE_LOW));
         startForeground(1, notification(status));
         if (cfg.scope != null) main.postDelayed(monitor,1000);
+        notifyUi();
         new Thread(() -> run(cfg,run), "ssh-tunnel").start();
         return START_NOT_STICKY;
     }
@@ -90,6 +102,8 @@ public final class TunnelService extends VpnService {
         if (stopReason != null) return;
         stopReason = reason;
         status = "Disconnecting…";
+        getSystemService(NotificationManager.class).notify(1,notification(status));
+        notifyUi();
         Approval request = approval;
         if (request != null) request.finish(false);
         ConnectionLoop active = connection;
@@ -116,9 +130,11 @@ public final class TunnelService extends VpnService {
         final String result = outcome;
         main.post(() -> {
             if (destroyed) return;
+            main.removeCallbacks(monitor);
             connection = null;
             status = stopReason == null ? result : stopReason;
             busy = false;
+            notifyUi();
             stopSelf();
         });
     }
@@ -181,6 +197,7 @@ public final class TunnelService extends VpnService {
             Thread.currentThread().interrupt(); return false;
         } finally {
             if (approval == request) approval = null;
+            main.post(TunnelService::notifyUi);
         }
     }
     private void publish(String text) {
@@ -188,13 +205,14 @@ public final class TunnelService extends VpnService {
             if (destroyed || !busy || stopReason != null) return;
             status = text;
             getSystemService(NotificationManager.class).notify(1, notification(text));
+            notifyUi();
         });
     }
     private Notification notification(String msg) {
         int f = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class), f);
         PendingIntent stop = PendingIntent.getService(this, 2, new Intent(this, TunnelService.class).setAction(STOP), f);
-        return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload)
+        return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_status_tunnel)
             .setContentTitle("SSH Proxy").setContentText(msg).setContentIntent(open).setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "Disconnect", stop).build()).build();
     }
@@ -207,6 +225,7 @@ public final class TunnelService extends VpnService {
         if (active != null) new Thread(active::stop, "ssh-close").start();
         if (busy) status = "Disconnected";
         busy = false;
+        notifyUi();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

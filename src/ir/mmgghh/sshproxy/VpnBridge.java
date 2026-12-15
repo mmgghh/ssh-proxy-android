@@ -36,7 +36,6 @@ final class VpnBridge implements AutoCloseable {
         File file = null;
         try {
             local.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127,0,0,1}),0),64);
-            local.setSoTimeout(1000);
             file = File.createTempFile("vpn-", ".yml", service.getCacheDir());
             config = file;
             VpnService.Builder b = service.new Builder().setSession("SSH Proxy · TCP")

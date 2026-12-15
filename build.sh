@@ -29,12 +29,12 @@ zip -q -d "$build/android-compile.jar" "java/*" "javax/*" "org/w3c/dom/*" "org/x
 cp vendor/*-LICENSE.txt "$build/lib/"
 unzip -q "$HEV_AAR" 'jni/*/*.so' -d "$tmp"
 (cd "$tmp"; mv jni lib)
-mapfile -t sources < <(find src -name '*.java' -print | sort)
+"$BUILD_TOOLS/aapt2" compile --dir res -o "$tmp/resources.zip"
+"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A "$build/lib" -o "$build/unsigned.apk" "$tmp/resources.zip" --java "$tmp/generated"
+mapfile -t sources < <(find src "$tmp/generated" -name '*.java' -print | sort)
 java -jar "$ECJ_JAR" -1.8 -proc:none -nowarn -classpath "$build/android-compile.jar:$build/jsch-android.jar" -d "$build/classes" "${sources[@]}"
 (cd "$build/classes"; zip -q -r "$build/classes.jar" .)
 "$BUILD_TOOLS/d8" --release --min-api 28 --lib "$ANDROID_JAR" --output "$build/dex" "$build/classes.jar" "$build/jsch-android.jar" "$build/bcprov-android.jar"
-"$BUILD_TOOLS/aapt2" compile --dir res -o "$tmp/resources.zip"
-"$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A "$build/lib" -o "$build/unsigned.apk" "$tmp/resources.zip"
 (cd "$build/dex"; zip -q "$build/unsigned.apk" classes*.dex)
 (cd "$tmp"; zip -q -0 -r "$build/unsigned.apk" lib)
 "$BUILD_TOOLS/zipalign" -f -P 16 4 "$build/unsigned.apk" "$build/aligned.apk"

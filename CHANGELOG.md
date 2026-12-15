@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 preview
+
+- Update the app screen on state changes instead of polling.
+- Poll local VPN health and listener state less often; keep SSH keepalives and reconnect.
+- Use a static MG monogram in the ongoing notification. Moving away from the screen does not stop the VPN.
+
 ## 0.4.1 preview
 
 - Added the author credit and GitHub profile link for MG.

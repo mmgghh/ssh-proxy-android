@@ -17,6 +17,8 @@ Maintained by [MG](https://github.com/mmgghh).
 
 Download the signed preview APK and checksum from [GitHub Releases](https://github.com/mmgghh/ssh-proxy-android/releases), or build it using the steps below. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
 
+For update notifications from the official GitHub APKs, add this repository URL to [Obtainium](https://obtainium.imranr.dev/) and enable **Include prereleases**. See [distribution status](docs/DISTRIBUTION.md) for store listings and signing compatibility.
+
 ## Use it
 
 1. Install the APK and open **SSH Proxy**. It is an in-place update when the previous preview was installed with the same signing key.

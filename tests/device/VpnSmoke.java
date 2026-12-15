@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.net.*;
 import android.os.Bundle;
+import android.os.PowerManager;
 import java.io.*;
 import java.lang.reflect.*;
 import java.net.*;
@@ -21,7 +22,7 @@ public final class VpnSmoke extends Instrumentation {
         try {
             app=getTargetContext();
             exercise();
-            result.putString("stream","\nPASS Android VPN: all/include/exclude routing, IPv4/IPv6 TCP, DNS tunneled, UDP blocked, routes retained during SSH retry, traffic restored after reconnect. Direct baseline: " + direct + ".\n");
+            result.putString("stream","\nPASS Android VPN: all/include/exclude routing, IPv4/IPv6 TCP, DNS tunneled, UDP blocked, screen-off TCP, routes retained during SSH retry, traffic restored after reconnect. Direct baseline: " + direct + ".\n");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable t) {
             String cause=t.toString();
@@ -134,6 +135,24 @@ public final class VpnSmoke extends Instrumentation {
         state("No direct baseline available; continuing with VPN-only assertions: " + last);
         return false;
     }
+    private void screenOffProbe() throws Exception {
+        PowerManager power = app.getSystemService(PowerManager.class);
+        shell("input keyevent KEYCODE_HOME");
+        shell("input keyevent KEYCODE_SLEEP");
+        try {
+            long until = System.currentTimeMillis() + 10000;
+            while (power.isInteractive() && System.currentTimeMillis() < until) Thread.sleep(100);
+            if (power.isInteractive()) throw new AssertionError("Emulator screen did not go to sleep");
+            if (!activeVpn() || !http("10.0.2.2",9000).endsWith("ROUTED")) {
+                throw new AssertionError("TCP VPN stopped with the app backgrounded and screen off");
+            }
+            state("VPN traffic still routed with the app backgrounded and emulator screen off.");
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP");
+            shell("wm dismiss-keyguard");
+            shell("am start -W -n " + PKG + "/.MainActivity");
+        }
+    }
     private void exercise() throws Exception {
         if(VpnService.prepare(app)!=null) throw new AssertionError("Test VPN permission not set");
         direct = prepareNetwork();
@@ -143,6 +162,7 @@ public final class VpnSmoke extends Instrumentation {
 
             if(!http("fd00::2",9000).endsWith("ROUTED")) throw new AssertionError("IPv6 not routed");
             dns();
+            screenOffProbe();
             if(udp(2000))throw new AssertionError("Non-DNS UDP escaped");
             control(false);
             statusHas("Retrying");

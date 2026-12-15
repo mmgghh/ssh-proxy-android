@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 apk=$(realpath "${1:?usage: run-vpn.sh /absolute/path/to/preview.apk}")
-: "${ANDROID_SERIAL:?set to a disposable emulator's adb serial}"
-: "${ANDROID_JAR:?set absolute path to the build's Android SDK android.jar}"
-: "${BUILD_TOOLS:?set absolute path to the build's SDK Build Tools}"
+: "${ANDROID_SERIAL:?set to the adb serial of a disposable emulator}"
+: "${ANDROID_JAR:?set absolute path to the Android SDK android.jar}"
+: "${BUILD_TOOLS:?set absolute path to the SDK Build Tools}"
 : "${ECJ_JAR:?set absolute path to the Eclipse ECJ JAR}"
 adb_bin=${ADB:-adb}
 and() { "$adb_bin" -s "$ANDROID_SERIAL" "$@"; }
@@ -42,6 +42,12 @@ and install --no-incremental -r -g "$apk"
 and install --no-incremental -r "$tmp/test.apk"
 and shell cmd appops set ir.mmgghh.sshproxy ACTIVATE_VPN allow
 and shell settings put global private_dns_mode off
+# Warm the disposable emulator's underlying network before measuring direct fallback.
+and shell cmd connectivity airplane-mode disable || true
+and shell svc data enable || true
+and shell svc wifi enable || true
+and emu gsm data home || true
+and shell cmd wifi connect-network AndroidWifi open || true
 and shell svc power stayon true
 and shell input keyevent KEYCODE_WAKEUP
 and shell wm dismiss-keyguard
