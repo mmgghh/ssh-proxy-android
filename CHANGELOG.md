@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 preview
+
+- Show the current profile and routing scope together, and distinguish a retrying VPN from a local SOCKS proxy.
+- Remember the last confirmed route per profile, including when a profile is renamed. First use still asks; an unavailable include list never widens to all apps.
+- Search the app picker by name or package without losing selected apps.
+- Group backup and diagnostics actions under Tools. Profile actions have clear accessibility descriptions and touch targets.
+
 ## 0.4.2 preview
 
 - Update the app screen on state changes instead of polling.

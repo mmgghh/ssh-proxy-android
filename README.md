@@ -31,7 +31,7 @@ For update notifications from the official GitHub APKs, add this repository URL 
    ```
 
    Use actual hostnames and usernames, not aliases from a desktop SSH config. If you omit the jump username, the app uses the destination username. You can save multiple profiles and connect one at a time. Choose password or a private-key file separately for each endpoint. Use **Copy key into app** to save an encrypted app-private copy; passwords and passphrases are not written to disk.
-3. Tap the profile and select a connection mode. The app shows an SSH host-key fingerprint the first time it contacts each endpoint. Verify the fingerprint against a trusted console or administrator, then tap **Trust and connect**. With a jump host, the jump and destination are verified separately. If a previously trusted key changes, the app stops instead of silently accepting it. Use **Edit → Forget verified host keys** only after independently confirming a legitimate rotation; forgetting affects all profiles using those endpoints.
+3. Tap **Connect** on the profile. On first use, select a routing mode. Later connections reuse that profile’s last confirmed route; use **Choose route** to change it. The app shows an SSH host-key fingerprint the first time it contacts each endpoint. Verify the fingerprint against a trusted console or administrator, then tap **Trust and connect**. With a jump host, the jump and destination are verified separately. If a previously trusted key changes, the app stops instead of silently accepting it. Use **Edit → Forget verified host keys** only after independently confirming a legitimate rotation; forgetting affects all profiles using those endpoints.
 4. In **Local SOCKS5 only** mode, configure a SOCKS5-capable app to use `127.0.0.1` and the displayed port. Enable SOCKS remote DNS if available. The listener binds to loopback, is unauthenticated, and is available to other apps on the phone while connected. Only TCP CONNECT is supported.
 5. The foreground service retries network failures at 2, 4, 8, 16, then at most 30 seconds; once the tunnel is stable for 30 seconds, it resets the delay. It will not keep trying known authentication, host trust, or local port errors. Tap **Disconnect** in the app or notification to stop retries. It does not survive a force-stop or reboot.
 
@@ -40,7 +40,7 @@ The preview supports one jump host, not arbitrary OpenSSH options, ProxyCommand,
 
 ## TCP VPN
 
-Tap any saved profile and choose **VPN: all apps**, **VPN: only selected apps**, or **VPN: exclude selected apps**. The app picker lists launchable apps; the all-apps option covers background traffic as well. Android permits one active VPN per user/profile. Only approve the Android prompt if replacing any running VPN is intended.
+Use **Choose route** on a profile to select **VPN: all apps**, **VPN: only selected apps**, or **VPN: exclude selected apps**. Use the search field to find launchable apps by name or package. Selections stay checked as you filter. The all-apps option covers background traffic as well. Android permits one active VPN per user/profile. Only approve the Android prompt if replacing any running VPN is intended.
 
 The app routes IPv4 and IPv6 TCP through the final SSH server, including when you use a jump host. The server must allow SSH TCP forwarding; it does not need a VPN service. Android's ordinary DNS queries to the configured resolvers (1.1.1.1 and 1.0.0.1) are converted to DNS over TCP through SSH. Other UDP, including QUIC and most voice or gaming media, is not forwarded. Resolving the SSH entry hostname itself uses the underlying network so the tunnel can reconnect; using an IP literal avoids that lookup. A resolver must be reachable over TCP from the SSH exit host. Only the Android-to-SSH segment is encrypted by SSH.
 
@@ -48,7 +48,7 @@ Apps covered by the VPN remain routed into it during automatic SSH retries; traf
 
 ## Profiles and private key copies
 
-Use **Export profiles** to create a JSON backup and **Import profiles** to add it back. The file contains profile names, SSH hostnames and usernames, jump configuration, and SOCKS ports. It does not contain passwords, passphrases, keys, file references, or saved host trust. Import leaves existing profiles intact, skips duplicates, and renames a different profile if its name is already in use.
+In **Tools**, use **Export profiles** to create a JSON backup and **Import profiles** to add it back. The file contains profile names, SSH hostnames and usernames, jump configuration, and SOCKS ports. It does not contain passwords, passphrases, keys, file references, saved host trust, or device-local routing selections. Import leaves existing profiles intact, skips duplicates, and renames a different profile if its name is already in use.
 
 In **Edit profile**, choose **Copy destination key into app** or **Copy jump host key into app**. Choose the private key in Android’s picker, then tap **Save**. The app preserves any encryption on the original key and additionally encrypts the stored copy with an app-specific key in Android KeyStore. It reads the stored copy without shared-storage permissions. For a profile created in an older build, **Copy existing key** migrates the previously selected file, if it is still accessible. Existing external references are otherwise unchanged.
 
@@ -60,7 +60,7 @@ The APK explicitly uses the SSH library’s bundled Bouncy Castle adapters for E
 
 ## Diagnose a failed login
 
-After attempting a connection, tap **Diagnostics → Copy log**. The report separates the jump and destination. It shows whether Android opened the key, whether it parsed and unlocked, which login method JSch tried, and whether the server accepted the key probe and signed login. It excludes server addresses, usernames, filenames, pinned fingerprints, key material, credentials and arbitrary server messages. The latest attempt stays in memory only; use Copy log to keep or share it.
+After attempting a connection, tap **Tools → Diagnostics → Copy log**. The report separates the jump and destination. It shows whether Android opened the key, whether it parsed and unlocked, which login method JSch tried, and whether the server accepted the key probe and signed login. It excludes server addresses, usernames, filenames, pinned fingerprints, key material, credentials and arbitrary server messages. The latest attempt stays in memory only; use Copy log to keep or share it.
 
 ## Rebuild and test
 
@@ -74,4 +74,4 @@ Run `tests/run-jvm.sh` with `JSCH_JAR`, `BCPROV_JAR`, and `JSON_JAR` pointing to
 
 Run `tests/verify-apk.sh <apk> [expected-certificate-sha256]` with `readelf` (binutils) installed to verify the APK signature, 16 KiB ZIP and ELF alignment, launcher resources, native ABIs, and absence of debug mode. Test the Android service on a **disposable emulator**, not a phone with an active VPN: the instrumentation harness changes the emulator’s network settings. Verify the three routing modes, TCP/DNS, blocked UDP, a real SSH interruption, reconnect without direct fallback, and Disconnect. Run the test with `ANDROID_SERIAL=emulator-5554 tests/device/run-vpn.sh <apk>` using the same preview keystore and build-tools environment.
 
-[Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+[Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Stable release checklist](docs/STABILITY.md)

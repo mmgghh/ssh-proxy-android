@@ -1,0 +1,1 @@
+Clearer connection status, per-profile remembered routing, accessible Connect and Edit controls, and a compact Tools menu and searchable app selection.

@@ -5,6 +5,13 @@ import android.content.*;
 import android.net.*;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.ListView;
+import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.*;
 import java.lang.reflect.*;
 import java.net.*;
@@ -22,7 +29,7 @@ public final class VpnSmoke extends Instrumentation {
         try {
             app=getTargetContext();
             exercise();
-            result.putString("stream","\nPASS Android VPN: all/include/exclude routing, IPv4/IPv6 TCP, DNS tunneled, UDP blocked, screen-off TCP, routes retained during SSH retry, traffic restored after reconnect. Direct baseline: " + direct + ".\n");
+            result.putString("stream",(direct ? "\nPASS" : "\nPARTIAL")+" Android VPN: all/include/exclude routing, IPv4/IPv6 TCP, DNS tunneled, UDP blocked, screen-off TCP, routes retained during SSH retry, traffic restored after reconnect. Direct baseline: " + direct + ".\n");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable t) {
             String cause=t.toString();
@@ -125,7 +132,7 @@ public final class VpnSmoke extends Instrumentation {
         shell("svc wifi enable");
         state(shell("cmd wifi connect-network AndroidWifi open").trim());
         IOException last=null;
-        for(int i=0;i<12;i++) {
+        for(int i=0;i<44;i++) {
             try { if(http("10.0.2.2",2500).endsWith("DIRECT") && udp(2500)) return true; }
             catch(IOException e) {last=e;}
             Thread.sleep(1500);
@@ -135,6 +142,141 @@ public final class VpnSmoke extends Instrumentation {
         state("No direct baseline available; continuing with VPN-only assertions: " + last);
         return false;
     }
+    private View findByDescription(View root, String description) {
+        if (description.contentEquals(root.getContentDescription()==null ? "" : root.getContentDescription()))
+            return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)root;
+            for (int n=0;n<group.getChildCount();n++) {
+                View found=findByDescription(group.getChildAt(n),description);
+                if (found!=null) return found;
+            }
+        }
+        return null;
+    }
+    private void clickProfile(Activity activity,String name) {
+        boolean[] clicked={false};
+        runOnMainSync(() -> {
+            View node=findByDescription(activity.getWindow().getDecorView(),"Connect "+name);
+            if (node!=null) clicked[0]=node.performClick();
+        });
+        if (!clicked[0]) throw new AssertionError("Profile action missing: "+name);
+    }
+    private AlertDialog dialog(Activity activity) throws Exception {
+        AlertDialog[] shown={null};
+        Field modal=field(activity.getClass(),"connectionDialog");
+        runOnMainSync(() -> {
+            try { shown[0]=(AlertDialog)modal.get(activity); }
+            catch(IllegalAccessException e) { throw new IllegalStateException(e); }
+        });
+        if(shown[0]==null)throw new AssertionError("Expected a connection dialog");
+        return shown[0];
+    }
+    private <T extends View> T findView(View root,Class<T> cls,String text) {
+        if(cls.isInstance(root)) {
+            if (text==null || root instanceof TextView && text.contentEquals(((TextView)root).getText())) return cls.cast(root);
+        }
+        if(root instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)root;
+            for(int n=0;n<group.getChildCount();n++) {
+                T found=findView(group.getChildAt(n),cls,text);
+                if(found!=null)return found;
+            }
+        }
+        return null;
+    }
+    private <T extends View> T dialogView(AlertDialog modal, Class<T> cls, String text) {
+        java.util.concurrent.atomic.AtomicReference<T> view=new java.util.concurrent.atomic.AtomicReference<>();
+        runOnMainSync(() -> view.set(findView(modal.getWindow().getDecorView(),cls,text)));
+        if(view.get()==null)throw new AssertionError("Expected dialog content: "+(text==null ? cls.getSimpleName() : text));
+        return view.get();
+    }
+    private void searchApps(AlertDialog modal,String query) {
+        EditText search=dialogView(modal,EditText.class,null);
+        runOnMainSync(() -> search.setText(query));
+    }
+    private void selectAppRow(AlertDialog modal,String label) {
+        ListView list=dialogView(modal,ListView.class,null);
+        boolean[] selected={false};
+        runOnMainSync(() -> {
+            for(int n=0;n<list.getAdapter().getCount();n++) {
+                if(!label.equals(list.getAdapter().getItem(n)))continue;
+                selected[0]=list.performItemClick(null,n,list.getAdapter().getItemId(n));
+                return;
+            }
+        });
+        if(!selected[0])throw new AssertionError("App selection row was not clickable: "+label);
+    }
+    private void cancelDialog(AlertDialog modal) {
+        runOnMainSync(() -> modal.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
+        waitForIdleSync();
+    }
+    private Activity openDashboard() {
+        Intent launch=new Intent(Intent.ACTION_MAIN).setClassName(app,PKG+".MainActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        Activity activity=startActivitySync(launch);
+        waitForIdleSync();
+        return activity;
+    }
+    private void verifyProfileUi() throws Exception {
+        android.content.SharedPreferences profiles=app.getSharedPreferences("MainActivity",0);
+        android.content.SharedPreferences routes=app.getSharedPreferences("vpn-scope",0);
+        String old=profiles.getString("profiles",null), id=null;
+        String oldName="Legacy routing fixture", newName="Renamed routing fixture";
+        routes.edit().putStringSet("1:"+oldName,Collections.singleton(PKG)).commit();
+        JSONObject first=new JSONObject().put("name",oldName).put("command","test@route-fixture.invalid:22").put("local","1080");
+        try {
+            profiles.edit().putString("profiles",new JSONArray().put(first).toString()).commit();
+            Activity activity=openDashboard();
+            JSONObject migrated=new JSONArray(profiles.getString("profiles","[]")).getJSONObject(0);
+            id=migrated.getString("id");
+            if (!routes.getStringSet("apps:"+id+":1",Collections.emptySet()).contains(PKG)
+                || routes.contains("route:"+id)) throw new AssertionError("Legacy choices not migrated safely");
+            clickProfile(activity,oldName);
+            AlertDialog chooser=dialog(activity);
+            String[] firstOption={null};
+            runOnMainSync(() -> firstOption[0]=String.valueOf(chooser.getListView().getAdapter().getItem(0)));
+            if (!"VPN: all apps".equals(firstOption[0])) throw new AssertionError("First connection skipped the routing chooser");
+            cancelDialog(chooser);
+            if (routes.contains("route:"+id)) throw new AssertionError("First-use cancellation changed routing");
+
+            routes.edit().putInt("route:"+id,1).commit();
+            migrated.put("name",newName);
+            profiles.edit().putString("profiles",new JSONArray().put(migrated).toString()).commit();
+            activity=openDashboard();
+            Activity renamed=activity;
+            boolean[] routeDisplayed={false};
+            runOnMainSync(() -> routeDisplayed[0]=findView(renamed.getWindow().getDecorView(),TextView.class,"TCP VPN · 1 included app")!=null);
+            if(!routeDisplayed[0])throw new AssertionError("Remembered mode is not visible on the renamed profile");
+            clickProfile(activity,newName);
+            AlertDialog credentials=dialog(activity);
+            dialogView(credentials,TextView.class,"Destination SSH password");
+            cancelDialog(credentials);
+
+            routes.edit().putStringSet("apps:"+id+":1",Collections.singleton("invalid.sshproxy.missing.fixture")).commit();
+            clickProfile(activity,newName);
+            AlertDialog picker=dialog(activity);
+            dialogView(picker,TextView.class,"Find an app");
+            searchApps(picker,PKG);
+            selectAppRow(picker,"SSH Proxy\n"+PKG);
+            dialogView(picker,TextView.class,"1 app selected");
+            searchApps(picker,"explicit-no-such-fixture-package");
+            dialogView(picker,TextView.class,"1 app selected · no matches");
+            searchApps(picker,PKG);
+            dialogView(picker,TextView.class,"1 app selected");
+            cancelDialog(picker);
+            if (routes.getInt("route:"+id,-1)!=1) throw new AssertionError("Stale include mode silently widened");
+            state("Profile UI: first-use route choice, remembered include through rename, search preserves selection, and missing apps never become VPN-all.");
+        } finally {
+            android.content.SharedPreferences.Editor restore=profiles.edit();
+            if(old==null) restore.remove("profiles"); else restore.putString("profiles",old);
+            restore.commit();
+            android.content.SharedPreferences.Editor cleanup=routes.edit().remove("1:"+oldName);
+            if(id!=null) cleanup.remove("route:"+id).remove("apps:"+id+":1");
+            cleanup.commit();
+        }
+    }
+
     private void screenOffProbe() throws Exception {
         PowerManager power = app.getSystemService(PowerManager.class);
         shell("input keyevent KEYCODE_HOME");
@@ -155,6 +297,7 @@ public final class VpnSmoke extends Instrumentation {
     }
     private void exercise() throws Exception {
         if(VpnService.prepare(app)!=null) throw new AssertionError("Test VPN permission not set");
+        verifyProfileUi();
         direct = prepareNetwork();
         try {
             launch(0,Collections.emptyList());state("All apps: checking traffic and resolver through both SSH hops.");

@@ -25,6 +25,8 @@ public final class TunnelService extends VpnService {
         for (Runnable listener : new ArrayList<>(observers)) listener.run();
     }
     static volatile String status = "Not connected";
+    static volatile String sessionRoute = "";
+    static volatile boolean sessionVpn;
     static volatile boolean busy;
     static volatile Config pending;
     static volatile Approval approval;
@@ -88,6 +90,10 @@ public final class TunnelService extends VpnService {
         final ConnectionLoop run = new ConnectionLoop(trace);
         connection = run;
         busy = true;
+        sessionVpn = cfg.scope != null;
+        int mode = sessionVpn ? cfg.scope.mode : RoutePreference.SOCKS;
+        int count = sessionVpn ? cfg.scope.packages.size() : 0;
+        sessionRoute = cfg.profile.name + " · " + RoutePreference.describe(mode,count,cfg.profile.localPort);
         status = "Connecting " + cfg.profile.name + "…";
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "SSH tunnel", NotificationManager.IMPORTANCE_LOW));
@@ -134,6 +140,7 @@ public final class TunnelService extends VpnService {
             connection = null;
             status = stopReason == null ? result : stopReason;
             busy = false;
+            sessionRoute = ""; sessionVpn = false;
             notifyUi();
             stopSelf();
         });
@@ -225,6 +232,7 @@ public final class TunnelService extends VpnService {
         if (active != null) new Thread(active::stop, "ssh-close").start();
         if (busy) status = "Disconnected";
         busy = false;
+        sessionRoute = ""; sessionVpn = false;
         notifyUi();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();

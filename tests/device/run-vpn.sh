@@ -38,7 +38,13 @@ for i in {1..100}; do [[ -s "$tmp/ready" ]] && break; kill -0 "$pid"; sleep .1; 
 read -r jump dest web udp cut jumpPin destPin < "$tmp/ready"
 and reverse "tcp:$jump" "tcp:$jump"
 and reverse "tcp:$cut" "tcp:$cut"
-and install --no-incremental -r -g "$apk"
+# Avoid reinstalling a byte-identical app when only the harness is being rerun.
+installed=$(and shell pm path ir.mmgghh.sshproxy | tr -d '\r' | sed -n 's/^package:\(\/data\/app\/.*\/base\.apk\)$/\1/p')
+if [[ -n "$installed" ]] && and pull "$installed" "$tmp/installed.apk" >/dev/null 2>&1 && cmp -s "$apk" "$tmp/installed.apk"; then
+    printf 'Using the identical APK already installed on the emulator.\n'
+else
+    and install --no-incremental -r -g "$apk"
+fi
 and install --no-incremental -r "$tmp/test.apk"
 and shell cmd appops set ir.mmgghh.sshproxy ACTIVATE_VPN allow
 and shell settings put global private_dns_mode off
@@ -49,6 +55,9 @@ and shell svc wifi enable || true
 and emu gsm data home || true
 and shell cmd wifi connect-network AndroidWifi open || true
 and shell svc power stayon true
+and shell settings put global window_animation_scale 0
+and shell settings put global transition_animation_scale 0
+and shell settings put global animator_duration_scale 0
 and shell input keyevent KEYCODE_WAKEUP
 and shell wm dismiss-keyguard
 and shell am start -W -n ir.mmgghh.sshproxy/.MainActivity
