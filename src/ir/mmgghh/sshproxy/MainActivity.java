@@ -79,6 +79,10 @@ public final class MainActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         form.addView(list);
         label(form, "TCP VPN routes selected apps automatically and blocks their traffic during SSH retries. Other UDP is blocked; DNS is carried through SSH. SOCKS5 mode leaves Android’s routing unchanged.");
+        button(form, "Author: MG on GitHub").setOnClickListener(v -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mmgghh"))); }
+            catch (ActivityNotFoundException e) { toast("No browser is available to open the author profile."); }
+        });
         readProfiles();
         redraw();
     }

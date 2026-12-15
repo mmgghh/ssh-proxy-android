@@ -1,0 +1,1 @@
+Added the MG author credit and GitHub link, release verification tests, and privacy documentation.

@@ -1,0 +1,1 @@
+Added TCP VPN with all-app, include, and exclude modes; DNS through SSH; and no direct fallback during SSH retries. Local SOCKS5 remains available.

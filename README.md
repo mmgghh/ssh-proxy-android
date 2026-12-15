@@ -6,6 +6,8 @@ Use your SSH server as a TCP VPN or local SOCKS5 proxy on Android. No Termux, ro
 
 **Android 9 or later · Preview**
 
+Maintained by [MG](https://github.com/mmgghh).
+
 - Route all apps, only selected apps, or all apps except those you select.
 - Connect directly or through one SSH jump host. Included apps stay blocked while SSH reconnects.
 - Save multiple profiles, export connection settings, and store encrypted private-key copies on the device.
@@ -13,7 +15,7 @@ Use your SSH server as a TCP VPN or local SOCKS5 proxy on Android. No Termux, ro
 
 ## Install
 
-Build a signed preview APK using the steps below, or use a preview APK supplied by the maintainer. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
+Download the signed preview APK and checksum from [GitHub Releases](https://github.com/mmgghh/ssh-proxy-android/releases), or build it using the steps below. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
 
 ## Use it
 
@@ -62,6 +64,12 @@ After attempting a connection, tap **Diagnostics → Copy log**. The report sepa
 
 Requires Java 21, Eclipse ECJ 3.40.0, Android SDK Platform 35 and Build Tools 35.0.0, the mwiede JSch 2.28.9 JAR, Bouncy Castle bcprov-jdk18on 1.87, and unzip/zip and keytool. Get the pinned [hev-socks5-tunnel 2.21.0 AAR](https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar); the build checks its SHA-256 against `vendor/hev.sha256`. Set `ANDROID_JAR`, `BUILD_TOOLS`, `ECJ_JAR`, `JSCH_JAR`, `BCPROV_JAR`, and `HEV_AAR` to absolute paths, then run `./build.sh`. Keep your own debug keystore across rebuilds for seamless updates. This bundle does not include the build machine’s keystore.
 
-On a JVM with the JSch, Bouncy Castle, and org.json JARs available, compile `Diagnostics`, `Endpoint`, `Profile`, `ProfileBackup`, `KeyVault`, `Reconnect`, `ConnectionLoop`,  `DnsTcpRelay`, and `Tunnel` from `src/ir/mmgghh/sshproxy/` and the top-level Java files in `tests/` into a temporary classes directory. Run `java -cp "<classes>:<jsch-jar>:<bcprov-jar>:<json-jar>" ir.mmgghh.sshproxy.RouteSmoke`, then `python tests/smoke.py "<classes>:<jsch-jar>:<bcprov-jar>:<json-jar>"` with Paramiko and curl installed. Run `ir.mmgghh.sshproxy.VaultBackupSmoke` on the same classpath for vault and export tests. Tests use disposable keys and local endpoints. `tests/device/` contains the separate Android instrumentation sources and SSH fixture.
-
 The VPN packet bridge uses hev-socks5-tunnel 2.21.0 ([source and build](https://github.com/heiher/hev-socks5-tunnel/tree/74a76b9eca60f34b72f333f8664d353a0c9adf20)), pinned by binary digest. Its notices and those of its bundled components are in `vendor/`. `DnsTcpRelaySmoke` checks DNS framing and rejection of other UDP locally. `tests/device/VpnSmoke.java` and `vpn_fixture.py` exercise the installed Android service with a disposable jump host and separate direct/routed HTTP responses.
+
+### Release checks
+
+Run `tests/run-jvm.sh` with `JSCH_JAR`, `BCPROV_JAR`, and `JSON_JAR` pointing to the dependencies pinned in `tests/jvm-deps.sha256`. Use a JDK, Python with Paramiko, curl, and OpenSSH’s `ssh-keygen`. The suite covers profile parsing, key storage, DNS framing, local SOCKS authentication, host trust, jump forwarding, and reconnect.
+
+Run `tests/verify-apk.sh <apk> [expected-certificate-sha256]` with `readelf` (binutils) installed to verify the APK signature, 16 KiB ZIP and ELF alignment, launcher resources, native ABIs, and absence of debug mode. Test the Android service on a **disposable emulator**, not a phone with an active VPN: the instrumentation harness changes the emulator’s network settings. Verify the three routing modes, TCP/DNS, blocked UDP, a real SSH interruption, reconnect without direct fallback, and Disconnect. Run the test with `ANDROID_SERIAL=emulator-5554 tests/device/run-vpn.sh <apk>` using the same preview keystore and build-tools environment.
+
+[Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)

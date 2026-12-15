@@ -26,7 +26,7 @@ final class Diagnostics {
     }
     synchronized boolean hasEvents() { return !lines.isEmpty(); }
     synchronized String export() {
-        StringBuilder text = new StringBuilder("SSH Proxy 0.4.0 diagnostic log\n");
+        StringBuilder text = new StringBuilder("SSH Proxy 0.4.1 diagnostic log\n");
         for (String line : lines) text.append(line).append('\n');
         return text.toString();
     }

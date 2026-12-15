@@ -1,0 +1,7 @@
+Use an SSH server you control as a TCP VPN or local SOCKS5 proxy. No Termux or Android root access required.
+
+Connect directly or through one jump host. Pick all apps, only selected apps, or all apps except those you select. Covered apps stay routed into the VPN while SSH retries rather than falling back to the device connection during retry.
+
+Save multiple SSH profiles, export connection settings, and store encrypted private-key copies. Host keys are verified independently for each hop.
+
+This preview supports TCP and ordinary DNS, not general UDP. Android Always-on lockdown is not supported.
