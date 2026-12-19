@@ -381,8 +381,13 @@ public final class MainActivity extends Activity {
             label(card,s.p.target.display() + (s.p.jump == null ? "" : " via " + s.p.jump.display())).setTextColor(TEXT_MUTED);
             int mode=rememberedMode(s);
             label(card,RoutePreference.describe(mode,chosenApps(s,mode).size(),s.p.localPort)).setTextColor(TEXT_MUTED);
-            if (localSocks.enabled(s.id))
-                label(card,"VPN add-on · SOCKS5 at 127.0.0.1:" + s.p.localPort).setTextColor(TEXT_MUTED);
+            if (localSocks.enabled(s.id)) {
+                Button login=button(card,"Show VPN SOCKS5 login · 127.0.0.1:" + s.p.localPort);
+                login.setContentDescription("Show VPN SOCKS5 login for " + s.p.name);
+                styleAction(login,false);
+                // Credential viewing does not alter an active connection.
+                login.setOnClickListener(v -> showLocalSocksPassword(s));
+            }
             if (Build.VERSION.SDK_INT>=29) {
                 CheckBox select=new CheckBox(this);
                 select.setText("Select " + s.p.name);
