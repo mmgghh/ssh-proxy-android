@@ -144,8 +144,84 @@ def main(cp):
     diagnostics_test(base, cp, valid, client_key)
     route_test(cp, listener, key, web_port, client_key)
     ed25519_test(cp, web_port)
+    app_socks_test(cp, key, client_key)
     listener.close()
     web.shutdown()
+def app_socks_test(cp, key, client_key):
+    # A fixture SSH server can forward only to its own HTTP port. An incorrect
+    # profile cannot return a successful body for its sibling’s destination.
+    pin = "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+    base = ["java","-cp",cp,"ir.mmgghh.sshproxy.AppSocksSmoke"]
+    def curl(proxy, port, user, secret):
+        cmd = ["curl","-fsS","--max-time","3","--noproxy","","--socks5-hostname", f"127.0.0.1:{proxy}"]
+        if user is not None:
+            cmd += ["--proxy-user", f"{user}:{secret}"]
+        return subprocess.run(cmd+[f"http://localhost:{port}/"],capture_output=True,check=False)
+    def wait_text(log, fragment, count=1):
+        end=time.monotonic()+15
+        while time.monotonic()<end:
+            if log.read_text().count(fragment)>=count:
+                return
+            time.sleep(.025)
+        raise AssertionError(log.read_text())
+    with contextlib.ExitStack() as stack, tempfile.TemporaryDirectory() as work:
+        def fixture():
+            web=stack.enter_context(socketserver.ThreadingTCPServer(("127.0.0.1",0),Web))
+            threading.Thread(target=web.serve_forever,daemon=True).start()
+            stack.callback(web.shutdown)
+            server=stack.enter_context(socket.create_server(("127.0.0.1",0)))
+            active=[]
+            threading.Thread(target=server_loop,args=(server,key,web.server_address[1],client_key,None,active),daemon=True).start()
+            return server.getsockname()[1],web.server_address[1],active
+        def start(ssh_port, port, password,label):
+            path=pathlib.Path(work)/label
+            out=stack.enter_context(path.open("wb"))
+            proc=subprocess.Popen(base+[str(ssh_port),pin,str(port),password],stdin=subprocess.PIPE,stdout=out,stderr=out,text=True)
+            def stop():
+                if proc.poll() is None:
+                    proc.stdin.write("\n"); proc.stdin.flush()
+                    try: proc.wait(timeout=8)
+                    except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+            stack.callback(stop)
+            wait_text(path,"TCP VPN connected")
+            return path,stop
+
+        ssh_a,web_a,connections=fixture()
+        ssh_b,web_b,_=fixture()
+        password_a,password_b="fixture_app_password_A","fixture_app_password_B"
+        port_a,port_b=available_port(),available_port()
+        while port_a==port_b: port_b=available_port()
+        log_a,stop_a=start(ssh_a,port_a,password_a,"first")
+        log_b,stop_b=start(ssh_b,port_b,password_b,"second")
+        assert curl(port_a,web_a,"proxy",password_a).stdout==b"TUNNELS",log_a.read_text()
+        assert curl(port_b,web_b,"proxy",password_b).stdout==b"TUNNELS",log_b.read_text()
+        assert curl(port_a,web_a,None,None).returncode!=0
+        assert curl(port_a,web_a,"proxy",password_b).returncode!=0
+        assert curl(port_a,web_b,"proxy",password_a).returncode!=0
+        assert curl(port_b,web_a,"proxy",password_b).returncode!=0
+        bridge=int(log_a.read_text().split("BRIDGE ",1)[1].splitlines()[0])
+        assert curl(bridge,web_a,"vpn","private-worker-fixture").stdout==b"TUNNELS"
+        assert curl(bridge,web_a,"proxy",password_a).returncode!=0
+        connections[0].close()
+        wait_text(log_a,"Retrying Fixture")
+        assert curl(port_b,web_b,"proxy",password_b).stdout==b"TUNNELS"
+        wait_text(log_a,"TCP VPN connected",2)
+        assert curl(port_a,web_a,"proxy",password_a).stdout==b"TUNNELS"
+        stop_a(); stop_b()
+        for port in (port_a,port_b):
+            with socket.socket() as s:
+                assert s.connect_ex(("127.0.0.1",port))!=0,"app proxy remained open after stop"
+        disabled=available_port()
+        log_off,_=start(ssh_a,disabled,"-","disabled")
+        assert "SOCKS5" not in log_off.read_text()
+        with socket.socket() as s:
+            assert s.connect_ex(("127.0.0.1",disabled))!=0,"disabled app proxy listened"
+        held=stack.enter_context(socket.create_server(("127.0.0.1",0)))
+        log_conflict,_=start(ssh_a,held.getsockname()[1],password_a,"conflict")
+        assert "unavailable" in log_conflict.read_text(),"bind conflict was not reported"
+        assert not any(p in log_a.read_text()+log_b.read_text() for p in (password_a,password_b))
+    print("PASS optional loopback SOCKS5: distinct SSH exits, required credentials, bridge isolation, reconnect, stop and port conflict")
+
 def diagnostics_test(base, cp, valid, client_key):
     env = dict(os.environ, DIAGNOSTICS_TEST="1")
     secret = "secret-fixture-passphrase"

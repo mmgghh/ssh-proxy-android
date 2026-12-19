@@ -49,8 +49,15 @@ public final class TunnelService extends VpnService {
         final Profile profile;
         final Tunnel.Login destination, jump;
         final VpnBridge.Scope scope;
+        final String localSocksPassword;
         Config(Profile p, Tunnel.Login dest, Tunnel.Login jump, VpnBridge.Scope scope) {
+            this(p,dest,jump,scope,null);
+        }
+        Config(Profile p, Tunnel.Login dest, Tunnel.Login jump, VpnBridge.Scope scope,
+               String localSocksPassword) {
             profile = p; destination = dest; this.jump = jump; this.scope = scope;
+            this.localSocksPassword=scope==null || !Tunnel.validAppProxyPassword(localSocksPassword)
+                ? null : localSocksPassword;
         }
         void erase() { destination.erase(); if (jump != null) jump.erase(); }
     }
@@ -163,7 +170,7 @@ public final class TunnelService extends VpnService {
                     };
                     try {
                         String ended=loop.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,
-                            update,outsideSocket(),vpn.listener(slot),vpn.token(slot));
+                            update,outsideSocket(),vpn.listener(slot),vpn.token(slot),cfg.localSocksPassword);
                         update.accept(cfg.profile.name + " · " + ended + " (apps blocked)");
                     } finally { cfg.erase(); }
                 },"ssh-profile-" + slot);
@@ -232,7 +239,7 @@ public final class TunnelService extends VpnService {
                 bridge = vpn;
                 trace.add("VPN","TCP VPN routes established");
                 outcome = run.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,
-                    this::publish,outsideSocket(),vpn.local,vpn.token);
+                    this::publish,outsideSocket(),vpn.local,vpn.token,cfg.localSocksPassword);
             }
         } catch (IOException | RuntimeException | LinkageError e) {
             trace.add("VPN","Could not establish Android VPN");

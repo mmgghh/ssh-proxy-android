@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ir.mmgghh.sshproxy.proxyprobe">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="Excluded app fixture" />
+    <instrumentation android:name="ir.mmgghh.sshproxy.test.LocalProxyProbe" android:targetPackage="ir.mmgghh.sshproxy.proxyprobe" />
+</manifest>

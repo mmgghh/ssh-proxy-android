@@ -28,7 +28,11 @@ final class Tunnel implements AutoCloseable {
     private final ScheduledExecutorService dnsTimers;
     private final com.jcraft.jsch.SocketFactory outside;
     private final ServerSocket shared;
-    private final String vpnToken;
+    private final String vpnToken, appProxyPassword;
+    private final ExecutorService appPool;
+    private final Semaphore appSlots=new Semaphore(LIMIT);
+    private final Object listenerGuard=new Object();
+    private ServerSocket appListener;
     private volatile boolean closed;
     private volatile Session session;
     private final Diagnostics trace;
@@ -36,7 +40,15 @@ final class Tunnel implements AutoCloseable {
     Tunnel() { this(new Diagnostics()); }
     Tunnel(Diagnostics trace) { this(trace,null,null,null); }
     Tunnel(Diagnostics trace, com.jcraft.jsch.SocketFactory outside, ServerSocket shared, String vpnToken) {
+        this(trace,outside,shared,vpnToken,null);
+    }
+    Tunnel(Diagnostics trace, com.jcraft.jsch.SocketFactory outside, ServerSocket shared,
+           String vpnToken, String appProxyPassword) {
         this.trace = trace; this.outside = outside; this.shared = shared; this.vpnToken = vpnToken;
+        if (appProxyPassword!=null && (shared==null || !validAppProxyPassword(appProxyPassword)))
+            throw new IllegalArgumentException("Invalid local SOCKS5 configuration.");
+        this.appProxyPassword=appProxyPassword;
+        appPool=appProxyPassword==null ? null : Executors.newFixedThreadPool(LIMIT*2);
         int limit = shared == null ? LIMIT : 64;
         pool = Executors.newFixedThreadPool(limit * 2);
         slots = new Semaphore(limit);
@@ -188,23 +200,64 @@ final class Tunnel implements AutoCloseable {
             catch (BindException e) { throw new Permanent("Local SOCKS port is already in use.", e); }
             server.setSoTimeout(2000);
             trace.add("Tunnel",shared == null ? "Local SOCKS5 listener started" : "SSH connected for TCP VPN and DNS");
+            String appStatus=appProxyPassword==null ? "" : startAppProxy(localPort,ssh);
             ready.accept(shared == null ? "SOCKS5 active on 127.0.0.1:" + server.getLocalPort()
-                : "TCP VPN connected");
+                : "TCP VPN connected" + appStatus);
             while (!closed && ssh.isConnected() && (via == null || via.isConnected())) {
                 Socket socket;
                 try { socket = server.accept(); }
                 catch (SocketTimeoutException ignored) { continue; }
                 catch (SocketException e) { if (closed) break; throw e; }
-                if (!slots.tryAcquire()) { socket.close(); continue; }
-                sockets.add(socket);
-                try { pool.submit(() -> proxy(socket, ssh)); }
-                catch (RejectedExecutionException e) {
-                    sockets.remove(socket); socket.close(); slots.release();
-                }
+                submit(socket,ssh,pool,slots,vpnToken,shared!=null);
             }
             if (!closed) throw new IOException("SSH connection closed");
         } finally {
             close();
+        }
+    }
+
+    static boolean validAppProxyPassword(String password) {
+        // App passwords are independent URL-safe random tokens generated on-device.
+        return password!=null && password.matches("[A-Za-z0-9_-]{20,128}");
+    }
+
+    private String startAppProxy(int port,Session ssh) {
+        ServerSocket local=null;
+        try {
+            local=new ServerSocket();
+            local.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127,0,0,1}),port),LIMIT);
+            synchronized(listenerGuard) {
+                if (closed) { local.close(); return ""; }
+                appListener=local;
+            }
+            final ServerSocket bound=local;
+            new Thread(() -> {
+                try {
+                    while (!closed && ssh.isConnected())
+                        submit(bound.accept(),ssh,appPool,appSlots,appProxyPassword,false);
+                } catch (IOException e) {
+                    if (!closed && ssh.isConnected())
+                        trace.add("Tunnel","Local SOCKS5 listener stopped");
+                } finally {
+                    try { bound.close(); } catch(IOException ignored) {}
+                }
+            },"ssh-profile-local-socks").start();
+            trace.add("Tunnel","Authenticated phone-local SOCKS5 listener started");
+            return " · SOCKS5 127.0.0.1:" + port;
+        } catch (IOException | RuntimeException e) {
+            if (local!=null) try { local.close(); } catch(IOException ignored) {}
+            trace.add("Tunnel","Could not bind optional phone-local SOCKS5 port");
+            return " · SOCKS5 port " + port + " unavailable";
+        }
+    }
+
+    private void submit(Socket socket,Session ssh,ExecutorService executor,Semaphore capacity,
+                        String token,boolean bridge) throws IOException {
+        if (closed || !capacity.tryAcquire()) { socket.close(); return; }
+        sockets.add(socket);
+        try { executor.submit(() -> proxy(socket,ssh,executor,capacity,token,bridge)); }
+        catch (RejectedExecutionException e) {
+            sockets.remove(socket); socket.close(); capacity.release();
         }
     }
 
@@ -218,9 +271,9 @@ final class Tunnel implements AutoCloseable {
         int port() { return port; }
     }
     static Address request(InputStream in, OutputStream out) throws IOException {
-        return request(in,out,null);
+        return request(in,out,null,false);
     }
-    private static Address request(InputStream in, OutputStream out, String token) throws IOException {
+    static Address request(InputStream in, OutputStream out, String token, boolean bridge) throws IOException {
         DataInputStream d = new DataInputStream(in);
         if (d.readUnsignedByte() != 5) throw new IOException("Expected SOCKS5");
         int count = d.readUnsignedByte();
@@ -233,7 +286,7 @@ final class Tunnel implements AutoCloseable {
             if (d.readUnsignedByte() != 1) throw new IOException("Invalid SOCKS authentication");
             byte[] user = new byte[d.readUnsignedByte()]; d.readFully(user);
             byte[] pass = new byte[d.readUnsignedByte()]; d.readFully(pass);
-            boolean valid = Arrays.equals(user,new byte[]{'v','p','n'})
+            boolean valid = Arrays.equals(user,bridge ? new byte[]{'v','p','n'} : new byte[]{'p','r','o','x','y'})
                 && MessageDigest.isEqual(pass,token.getBytes(StandardCharsets.US_ASCII));
             out.write(new byte[]{1,(byte)(valid ? 0 : 1)}); out.flush();
             Arrays.fill(pass,(byte)0);
@@ -241,7 +294,7 @@ final class Tunnel implements AutoCloseable {
         }
         int version = d.readUnsignedByte(), cmd = d.readUnsignedByte(), reserved = d.readUnsignedByte();
         if (version != 5 || reserved != 0) throw new IOException("Invalid SOCKS5 request");
-        if (cmd != 1 && (token == null || cmd != 5)) { reply(out, 7); throw new IOException("Only TCP CONNECT is supported"); }
+        if (cmd != 1 && (!bridge || token == null || cmd != 5)) { reply(out, 7); throw new IOException("Only TCP CONNECT is supported"); }
         int type = d.readUnsignedByte(), length;
         if (type == 1) length = 4;
         else if (type == 4) length = 16;
@@ -268,13 +321,14 @@ final class Tunnel implements AutoCloseable {
             out.flush();
         }
     }
-    private void proxy(Socket socket, Session ssh) {
+    private void proxy(Socket socket, Session ssh, ExecutorService executor, Semaphore capacity,
+                       String token, boolean bridge) {
         ChannelDirectTCPIP channel = null;
         try (Socket client = socket) {
             client.setSoTimeout(TIMEOUT);
             InputStream fromClient = client.getInputStream();
             OutputStream toClient = client.getOutputStream();
-            Address address = request(fromClient, toClient, vpnToken);
+            Address address = request(fromClient, toClient, token, bridge);
             if (address.dns) {
                 reply(toClient,0);
                 DnsTcpRelay.run(fromClient,toClient,(host,query) -> dns(ssh,host,query));
@@ -292,7 +346,7 @@ final class Tunnel implements AutoCloseable {
             reply(toClient, 0);
             client.setSoTimeout(0);
             ChannelDirectTCPIP active = channel;
-            pool.submit(() -> {
+            executor.submit(() -> {
                 try (OutputStream remote = toHost) { relay(fromClient, remote); }
                 catch (IOException e) { active.disconnect(); }
             });
@@ -302,7 +356,7 @@ final class Tunnel implements AutoCloseable {
         } finally {
             if (channel != null) channel.disconnect();
             sockets.remove(socket);
-            slots.release();
+            capacity.release();
         }
     }
     private byte[] dns(Session ssh, String host, byte[] query) throws IOException {
@@ -330,12 +384,17 @@ final class Tunnel implements AutoCloseable {
         closed = true;
         ServerSocket server = listener;
         if (server != null) try { server.close(); } catch (IOException ignored) {}
+        synchronized(listenerGuard) {
+            if (appListener!=null) try { appListener.close(); } catch(IOException ignored) {}
+            appListener=null;
+        }
         for (Socket s : sockets) try { s.close(); } catch (IOException ignored) {}
         Session ssh = session;
         if (ssh != null) ssh.disconnect();
         Session via = jumpSession;
         if (via != null) via.disconnect();
         pool.shutdownNow();
+        if (appPool!=null) appPool.shutdownNow();
         if (dnsTimers != null) dnsTimers.shutdownNow();
     }
 }

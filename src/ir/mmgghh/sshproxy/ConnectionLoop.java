@@ -20,12 +20,18 @@ final class ConnectionLoop {
     String run(Profile profile, Tunnel.Login destination, Tunnel.Login jump, Tunnel.Trust trust,
                Consumer<String> status, com.jcraft.jsch.SocketFactory outside,
                java.net.ServerSocket local, String token) {
+        return run(profile,destination,jump,trust,status,outside,local,token,null);
+    }
+
+    String run(Profile profile, Tunnel.Login destination, Tunnel.Login jump, Tunnel.Trust trust,
+               Consumer<String> status, com.jcraft.jsch.SocketFactory outside,
+               java.net.ServerSocket local, String token, String appProxyPassword) {
         owner = Thread.currentThread();
         Reconnect retry = new Reconnect();
         try {
             while (!stopped) {
                 status.accept("Connecting " + profile.name + "…");
-                Tunnel attempt = new Tunnel(trace,outside,local,token);
+                Tunnel attempt = new Tunnel(trace,outside,local,token,appProxyPassword);
                 active = attempt;
                 final long[] ready = {-1};
                 int seconds = 0;
