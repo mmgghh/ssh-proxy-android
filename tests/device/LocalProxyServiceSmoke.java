@@ -31,12 +31,17 @@ public final class LocalProxyServiceSmoke extends Instrumentation {
         Intent consent=VpnService.prepare(activity);
         if (consent!=null) {
             runOnMainSync(() -> activity.startActivity(consent));
+            android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();
+            info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            getUiAutomation().setServiceInfo(info);
             long end=SystemClock.elapsedRealtime()+45000;
             while(VpnService.prepare(activity)!=null && SystemClock.elapsedRealtime()<end) {
                 try {
                     AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
                     if (root!=null && "com.android.vpndialogs".contentEquals(String.valueOf(root.getPackageName()))) {
-                        for(AccessibilityNodeInfo button:root.findAccessibilityNodeInfosByViewId("android:id/button1"))
+                        List<AccessibilityNodeInfo> buttons=root.findAccessibilityNodeInfosByViewId("android:id/button1");
+                        if(buttons.isEmpty()) buttons=root.findAccessibilityNodeInfosByText("OK");
+                        for(AccessibilityNodeInfo button:buttons)
                             if (button.isClickable()) button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                     }
                 } catch(RuntimeException ignored) {}
