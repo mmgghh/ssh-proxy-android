@@ -61,11 +61,19 @@ final class ConnectionLoop {
         }
     }
 
-    void stop() {
+    void cancel() {
         stopped = true;
         Thread w = owner;
         if (w != null) w.interrupt();
+    }
+
+    void closeActive() {
         Tunnel t = active;
         if (t != null) t.close();
+    }
+
+    void stop() {
+        cancel();
+        closeActive();
     }
 }

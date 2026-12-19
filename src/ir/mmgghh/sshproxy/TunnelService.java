@@ -7,6 +7,11 @@ import android.net.*;
 import java.net.*;
 import java.io.*;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.HashSet;
+import java.util.StringJoiner;
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -29,6 +34,9 @@ public final class TunnelService extends VpnService {
     static volatile boolean sessionVpn;
     static volatile boolean busy;
     static volatile Config pending;
+    static volatile List<Config> pendingMulti;
+    private volatile CountDownLatch multiStop;
+    private final Object trustLock=new Object();
     static volatile Approval approval;
     static final Diagnostics trace = new Diagnostics();
     private volatile ConnectionLoop connection;
@@ -79,13 +87,25 @@ public final class TunnelService extends VpnService {
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent != null && STOP.equals(intent.getAction())) {
-            requestStop("Disconnected");
+            if (!busy) { discardPending(); notifyUi(); stopSelfResult(id); }
+            else requestStop("Disconnected");
             return START_NOT_STICKY;
         }
-        if (busy) return START_NOT_STICKY;
+        if (busy) { discardPending(); notifyUi(); return START_NOT_STICKY; }
+        List<Config> multi=pendingMulti;
+        pendingMulti=null;
+        if (multi!=null) return startMulti(multi);
         Config cfg = pending;
         pending = null;
         if (cfg == null) { stopSelf(); return START_NOT_STICKY; }
+        if (cfg.scope!=null && cfg.scope.mode!=VpnBridge.ALL) {
+            if (Build.VERSION.SDK_INT>=29) return startMulti(Collections.singletonList(cfg));
+            cfg.erase();
+            stopSelf();
+            status="App-specific VPN routing requires Android 10 or later.";
+            notifyUi();
+            return START_NOT_STICKY;
+        }
         stopReason = null;
         final ConnectionLoop run = new ConnectionLoop(trace);
         connection = run;
@@ -103,6 +123,89 @@ public final class TunnelService extends VpnService {
         new Thread(() -> run(cfg,run), "ssh-tunnel").start();
         return START_NOT_STICKY;
     }
+    private int startMulti(List<Config> configs) {
+        stopReason=null;
+        busy=true;
+        sessionVpn=true;
+        status="Starting " + configs.size() + (configs.size()==1 ? " SSH tunnel…" : " SSH tunnels…");
+        StringJoiner names=new StringJoiner(" → ");
+        for (Config cfg:configs) names.add(cfg.profile.name);
+        sessionRoute="Profile priority: " + names;
+        getSystemService(NotificationManager.class).createNotificationChannel(
+            new NotificationChannel(CHANNEL,"SSH tunnel",NotificationManager.IMPORTANCE_LOW));
+        startForeground(1,notification(status));
+        CountDownLatch stop=new CountDownLatch(1);
+        multiStop=stop;
+        notifyUi();
+        new Thread(() -> runMulti(configs,stop),"ssh-multi-vpn").start();
+        return START_NOT_STICKY;
+    }
+
+    private void runMulti(List<Config> configs,CountDownLatch stop) {
+        String outcome="Disconnected";
+        List<ConnectionLoop> loops=new ArrayList<>();
+        Set<Config> started=new HashSet<>();
+        AtomicReferenceArray<String> states=new AtomicReferenceArray<>(configs.size());
+        try (MultiVpnBridge vpn=new MultiVpnBridge(this,configs)) {
+            for (int i=0;i<configs.size() && stop.getCount()>0;i++) {
+                final int slot=i;
+                Config cfg=configs.get(i);
+                ConnectionLoop loop=new ConnectionLoop(trace);
+                loops.add(loop);
+                states.set(slot,"Connecting " + cfg.profile.name + "…");
+                Thread worker=new Thread(() -> {
+                    java.util.function.Consumer<String> update=message -> {
+                        if (stop.getCount()==0) return;
+                        states.set(slot,message);
+                        List<String> current=new ArrayList<>();
+                        for(int j=0;j<states.length();j++) if(states.get(j)!=null) current.add(states.get(j));
+                        publish(String.join("\n",current),stop);
+                    };
+                    try {
+                        String ended=loop.run(cfg.profile,cfg.destination,cfg.jump,this::checkTrust,
+                            update,outsideSocket(),vpn.listener(slot),vpn.token(slot));
+                        update.accept(cfg.profile.name + " · " + ended + " (apps blocked)");
+                    } finally { cfg.erase(); }
+                },"ssh-profile-" + slot);
+                worker.start();
+                started.add(cfg);
+            }
+            try { stop.await(); } finally {
+                for (ConnectionLoop loop:loops) {
+                    loop.cancel();
+                    new Thread(loop::closeActive,"ssh-profile-close").start();
+                }
+            }
+        } catch (IOException | RuntimeException | LinkageError e) {
+            outcome=e.getMessage()==null ? "Could not start multi-profile VPN." : e.getMessage();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            for (Config cfg:configs) if (!started.contains(cfg)) cfg.erase();
+        }
+        final String result=outcome;
+        main.post(() -> {
+            multiStop=null;
+            if(destroyed) return;
+            finishRun(result);
+        });
+    }
+
+    private static void discardPending() {
+        Config single=pending; pending=null;
+        if (single!=null) single.erase();
+        List<Config> multiple=pendingMulti; pendingMulti=null;
+        if (multiple!=null) for (Config cfg:multiple) cfg.erase();
+    }
+
+    private void finishRun(String result) {
+        status=stopReason==null ? result : stopReason;
+        sessionVpn=false; sessionRoute=""; busy=false;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+        notifyUi();
+    }
+
     private void requestStop(String reason) {
         if (!busy) { stopSelf(); return; }
         if (stopReason != null) return;
@@ -112,6 +215,8 @@ public final class TunnelService extends VpnService {
         notifyUi();
         Approval request = approval;
         if (request != null) request.finish(false);
+        CountDownLatch stop=multiStop;
+        if(stop!=null) stop.countDown();
         ConnectionLoop active = connection;
         // Android binds the VpnService while the TUN interface is up. Close the
         // connection and release the TUN before waiting for onDestroy().
@@ -138,11 +243,7 @@ public final class TunnelService extends VpnService {
             if (destroyed) return;
             main.removeCallbacks(monitor);
             connection = null;
-            status = stopReason == null ? result : stopReason;
-            busy = false;
-            sessionRoute = ""; sessionVpn = false;
-            notifyUi();
-            stopSelf();
+            finishRun(result);
         });
     }
 
@@ -190,7 +291,10 @@ public final class TunnelService extends VpnService {
     }
 
     private boolean checkTrust(Endpoint endpoint, String role, String presented) {
-        if (destroyed || stopReason != null) return false;
+        synchronized(trustLock) { return checkTrustSerial(endpoint,role,presented); }
+    }
+    private boolean checkTrustSerial(Endpoint endpoint,String role,String presented) {
+        if (destroyed || stopReason != null || Thread.currentThread().isInterrupted()) return false;
         SharedPreferences keys = getSharedPreferences("verified-hosts", MODE_PRIVATE);
         String existing = keys.getString(endpoint.key(), null);
         if (existing != null) return existing.equals(presented);
@@ -207,9 +311,11 @@ public final class TunnelService extends VpnService {
             main.post(TunnelService::notifyUi);
         }
     }
-    private void publish(String text) {
+    private void publish(String text) { publish(text,null); }
+    private void publish(String text,CountDownLatch source) {
         main.post(() -> {
-            if (destroyed || !busy || stopReason != null) return;
+            if (destroyed || !busy || stopReason != null
+                    || (source!=null && (source!=multiStop || source.getCount()==0))) return;
             status = text;
             getSystemService(NotificationManager.class).notify(1, notification(text));
             notifyUi();
@@ -225,6 +331,8 @@ public final class TunnelService extends VpnService {
     }
     @Override public void onDestroy() {
         destroyed = true;
+        CountDownLatch stop=multiStop;
+        if(stop!=null) stop.countDown();
         main.removeCallbacks(monitor);
         Approval a = approval;
         if (a != null) a.finish(false);

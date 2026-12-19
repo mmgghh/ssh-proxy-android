@@ -15,11 +15,13 @@ final class VpnBridge implements AutoCloseable {
     static final int ALL = 0, INCLUDE = 1, EXCLUDE = 2;
     static final class Scope {
         final int mode;
-        final SortedSet<String> packages;
-        Scope(int mode, Collection<String> packages) {
+        final SortedSet<String> packages,directPackages;
+        Scope(int mode, Collection<String> packages) { this(mode,packages,Collections.emptySet()); }
+        Scope(int mode, Collection<String> packages, Collection<String> directPackages) {
             if (mode < ALL || mode > EXCLUDE) throw new IllegalArgumentException("Invalid VPN scope");
             this.mode = mode;
             this.packages = Collections.unmodifiableSortedSet(new TreeSet<>(packages));
+            this.directPackages = Collections.unmodifiableSortedSet(new TreeSet<>(directPackages));
             if (mode == INCLUDE && this.packages.isEmpty()) throw new IllegalArgumentException("Select at least one app.");
         }
     }
@@ -43,21 +45,11 @@ final class VpnBridge implements AutoCloseable {
                 .addRoute("0.0.0.0",0).addRoute("::",0).addDnsServer(DNS).addDnsServer(DNS2)
                 .setBlocking(false);
             if (android.os.Build.VERSION.SDK_INT >= 29) b.setMetered(false);
-            int included = 0;
-            for (String pkg : scope.packages) {
-                try {
-                    if (scope.mode == INCLUDE) { b.addAllowedApplication(pkg); included++; }
-                    if (scope.mode == EXCLUDE) b.addDisallowedApplication(pkg);
-                } catch (PackageManager.NameNotFoundException e) {
-                    // A removed package should never turn an include list into all apps.
-                }
+            if (scope.mode!=ALL) throw new IOException("App-specific routing requires the ordered VPN.");
+            for (String pkg:scope.directPackages) {
+                try { b.addDisallowedApplication(pkg); } catch (PackageManager.NameNotFoundException ignored) {}
             }
-            if (scope.mode == INCLUDE && included == 0) throw new IOException("None of the selected VPN apps are installed.");
-            String body = "tunnel:\n  name: tun0\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fd5c:babd:1::1'\n"
-                + "socks5:\n  address: 127.0.0.1\n  port: " + local.getLocalPort()
-                + "\n  username: vpn\n  password: '" + token + "'\n  udp: tcp\n"
-                + "misc:\n  log-level: error\n  max-session-count: 128\n  connect-timeout: 8000\n"
-                + "  udp-new-timeout: 2000\n  udp-read-write-timeout: 8000\n";
+            String body=configText(local.getLocalPort(),token);
             try (FileOutputStream stream = new FileOutputStream(file)) { stream.write(body.getBytes(StandardCharsets.US_ASCII)); }
             tun = b.establish();
             if (tun == null) throw new IOException("Android VPN permission was not granted.");
@@ -72,6 +64,13 @@ final class VpnBridge implements AutoCloseable {
             if (file != null) file.delete();
             throw e;
         }
+    }
+    static String configText(int port,String token) {
+        return "tunnel:\n  name: tun0\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fd5c:babd:1::1'\n"
+                + "socks5:\n  address: 127.0.0.1\n  port: " + port
+                + "\n  username: vpn\n  password: '" + token + "'\n  udp: tcp\n"
+                + "misc:\n  log-level: error\n  max-session-count: 128\n  connect-timeout: 8000\n"
+                + "  udp-new-timeout: 2000\n  udp-read-write-timeout: 8000\n";
     }
     boolean running() { return TProxyService.TProxyIsRunning(); }
     @Override public void close() {

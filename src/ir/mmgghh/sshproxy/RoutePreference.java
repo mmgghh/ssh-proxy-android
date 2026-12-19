@@ -1,7 +1,6 @@
 package ir.mmgghh.sshproxy;
 
-import java.util.UUID;
-import java.util.Locale;
+import java.util.*;
 
 /** Device-local connection policy is keyed by profile identity, not its editable name. */
 final class RoutePreference {
@@ -22,6 +21,26 @@ final class RoutePreference {
         String q=query.trim().toLowerCase(Locale.ROOT);
         return q.isEmpty() || label.toLowerCase(Locale.ROOT).contains(q)
             || packageName.toLowerCase(Locale.ROOT).contains(q);
+    }
+
+    static Set<String> restoreSelection(List<String> priority, Set<String> saved, int maxProfiles) {
+        Set<String> restored=new LinkedHashSet<>();
+        for (String id:priority) {
+            if (restored.size()>=maxProfiles) break;
+            if (saved.contains(id)) restored.add(id);
+        }
+        return restored;
+    }
+
+    /** Preserve alphabetical order within each group, and never mutate the selection on search. */
+    static List<String> matchingApps(List<String> sortedPackages, Map<String,String> labels,
+                                     Set<String> checked, String query) {
+        List<String> first=new ArrayList<>(), rest=new ArrayList<>();
+        for (String pkg:sortedPackages) if (matchesApp(labels.get(pkg),pkg,query)) {
+            (checked.contains(pkg) ? first : rest).add(pkg);
+        }
+        first.addAll(rest);
+        return first;
     }
 
     static String describe(int mode,int count,int port) {

@@ -33,7 +33,12 @@ public final class MainActivity extends Activity {
     private final List<Button> connects = new ArrayList<>();
     private LinearLayout list;
     private TextView status, routeSummary, routingHelp;
-    private Button stop;
+    private Button stop, startSelected;
+    private final Set<String> selectedProfiles = new HashSet<>();
+    private final List<CheckBox> profileToggles = new ArrayList<>();
+    private static final String DIRECT_ENABLED="direct-enabled", DIRECT_APPS="direct-apps";
+    private MultiSelection pendingMultiConsent;
+    private static final int MULTI_CONSENT=6;
     private AuthEditor selecting;
     private AlertDialog editorDialog, connectionDialog;
     private AndroidKeyVault vault;
@@ -48,12 +53,14 @@ public final class MainActivity extends Activity {
         public void run() {
             if (!observing) return;
             if (!TunnelService.status.contentEquals(status.getText())) status.setText(TunnelService.status);
-            boolean busy = TunnelService.busy || TunnelService.pending != null || starting;
+            boolean busy = TunnelService.busy || TunnelService.pending != null || TunnelService.pendingMulti != null || starting;
             for (Button b : connects) b.setEnabled(!busy);
+            startSelected.setEnabled(!busy && !selectedProfiles.isEmpty());
+            for (CheckBox toggle:profileToggles) toggle.setEnabled(!busy);
             stop.setEnabled(TunnelService.busy);
             routeSummary.setVisibility(TunnelService.sessionRoute.isEmpty() ? View.GONE : View.VISIBLE);
             if (!TunnelService.sessionRoute.contentEquals(routeSummary.getText())) routeSummary.setText(TunnelService.sessionRoute);
-            boolean vpnRetry = TunnelService.sessionVpn && TunnelService.status.startsWith("Retrying ");
+            boolean vpnRetry = TunnelService.sessionVpn && TunnelService.status.contains("Retrying ");
             routingHelp.setVisibility(vpnRetry ? View.VISIBLE : View.GONE);
             TunnelService.Approval a = TunnelService.approval;
             if (a != visibleApproval) {
@@ -115,15 +122,23 @@ public final class MainActivity extends Activity {
         Button add=button(form,"Add profile");
         styleAction(add,true);
         add.setOnClickListener(v -> edit(-1));
+        if (Build.VERSION.SDK_INT>=29)
+            label(form,"Select profiles and start them together. For each app, the topmost matching profile wins.");
+        startSelected=button(form,"Start selected profiles");
+        styleAction(startSelected,false);
+        startSelected.setEnabled(false);
+        startSelected.setVisibility(Build.VERSION.SDK_INT>=29 ? View.VISIBLE : View.GONE);
+        startSelected.setOnClickListener(v -> connectSelected());
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         form.addView(list);
-        label(form, "TCP VPN routes selected apps automatically and blocks their traffic during SSH retries. Other UDP is blocked; DNS is carried through SSH. SOCKS5 mode leaves Android’s routing unchanged.");
+        label(form, "In VPN mode, only Direct apps use the normal connection. Traffic without a matching SSH profile is blocked. Other UDP is blocked; DNS is carried through SSH. SOCKS5 mode leaves Android’s routing unchanged.");
         button(form, "Author: MG on GitHub").setOnClickListener(v -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mmgghh"))); }
             catch (ActivityNotFoundException e) { toast("No browser is available to open the author profile."); }
         });
         readProfiles();
+        restoreProfileSelection();
         restoreConsent(b);
         redraw();
     }
@@ -291,12 +306,17 @@ public final class MainActivity extends Activity {
 
     private void quickConnect(Saved saved) {
         int mode=rememberedMode(saved);
-        if (mode==RoutePreference.UNKNOWN) { connectionMode(saved); return; }
+        if (Build.VERSION.SDK_INT<29 && (mode==RoutePreference.INCLUDE || mode==RoutePreference.EXCLUDE)) {
+            toast("App-specific VPN routing requires Android 10 or later.");
+            connectionMode(saved,true);
+            return;
+        }
+        if (mode==RoutePreference.UNKNOWN) { connectionMode(saved,true); return; }
         if (mode==RoutePreference.SOCKS) { begin(saved,null); return; }
         Set<String> apps=mode==RoutePreference.ALL ? Collections.emptySet() : chosenApps(saved,mode);
         if (mode==RoutePreference.INCLUDE && !hasInstalledChoice(apps)) {
             toast("None of this profile’s included apps are installed. Choose apps first.");
-            pickApps(saved,mode);
+            pickApps(saved,mode,true);
             return;
         }
         consent(saved,new VpnBridge.Scope(mode,apps));
@@ -310,8 +330,42 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    // Store IDs, not profile names or the order in which boxes were checked.
+    private static final String DASHBOARD_SELECTION = "dashboard-selected-profiles";
+    private void restoreProfileSelection() {
+        Set<String> stored=routes().getStringSet(DASHBOARD_SELECTION,Collections.emptySet());
+        List<String> priority=new ArrayList<>();
+        for (Saved profile:profiles) priority.add(profile.id);
+        selectedProfiles.addAll(RoutePreference.restoreSelection(priority,stored,MultiVpnBridge.MAX_PROFILES));
+        if (!selectedProfiles.equals(stored)) saveProfileSelection();
+    }
+    private void saveProfileSelection() {
+        routes().edit().putStringSet(DASHBOARD_SELECTION,new HashSet<>(selectedProfiles)).apply();
+    }
+
     private void redraw() {
-        list.removeAllViews(); connects.clear();
+        list.removeAllViews(); connects.clear(); profileToggles.clear();
+        Set<String> existing = new HashSet<>();
+        for (Saved saved:profiles) existing.add(saved.id);
+        if (selectedProfiles.retainAll(existing)) saveProfileSelection();
+        LinearLayout direct=panel(list);
+        TextView directTitle=label(direct,"Direct");
+        directTitle.setAccessibilityHeading(true);
+        directTitle.setTextSize(18);
+        label(direct,"Highest priority. Selected apps bypass every SSH profile.").setTextColor(TEXT_MUTED);
+        CheckBox useDirect=new CheckBox(this);
+        int directCount=directChoices().size();
+        useDirect.setText("Use Direct for " + directCount + (directCount==1 ? " app" : " apps"));
+        useDirect.setChecked(routes().getBoolean(DIRECT_ENABLED,false));
+        useDirect.setOnCheckedChangeListener((box,checked) -> routes().edit().putBoolean(DIRECT_ENABLED,checked).apply());
+        direct.addView(useDirect);
+        profileToggles.add(useDirect);
+        Button directApps=button(direct,"Choose Direct apps");
+        styleAction(directApps,false); connects.add(directApps);
+        directApps.setOnClickListener(v -> pickAppList("Apps that always go Direct","Save",directChoices(), choices -> {
+            routes().edit().putStringSet(DIRECT_APPS,new HashSet<>(choices)).putBoolean(DIRECT_ENABLED,!choices.isEmpty()).apply();
+            redraw();
+        }));
         if (profiles.isEmpty()) label(list,"Add a server to start. Your first connection asks which traffic to route.");
         for (int i = 0; i < profiles.size(); i++) {
             final int index = i; final Saved s = profiles.get(i);
@@ -323,6 +377,23 @@ public final class MainActivity extends Activity {
             label(card,s.p.target.display() + (s.p.jump == null ? "" : " via " + s.p.jump.display())).setTextColor(TEXT_MUTED);
             int mode=rememberedMode(s);
             label(card,RoutePreference.describe(mode,chosenApps(s,mode).size(),s.p.localPort)).setTextColor(TEXT_MUTED);
+            if (Build.VERSION.SDK_INT>=29) {
+                CheckBox select=new CheckBox(this);
+                select.setText("Select " + s.p.name);
+                select.setChecked(selectedProfiles.contains(s.id));
+                select.setOnCheckedChangeListener((box,checked) -> {
+                    if (checked && selectedProfiles.size()>=MultiVpnBridge.MAX_PROFILES) {
+                        box.setChecked(false);
+                        toast("Select up to " + MultiVpnBridge.MAX_PROFILES + " profiles.");
+                        return;
+                    }
+                    boolean changed=checked ? selectedProfiles.add(s.id) : selectedProfiles.remove(s.id);
+                    if (changed) saveProfileSelection();
+                    render.run();
+                });
+                profileToggles.add(select);
+                card.addView(select);
+            }
             Button connect=button(card,"Connect");
             styleAction(connect,true);
             connect.setContentDescription("Connect " + s.p.name);
@@ -331,14 +402,34 @@ public final class MainActivity extends Activity {
             LinearLayout actions=new LinearLayout(this);
             actions.setOrientation(LinearLayout.HORIZONTAL);
             card.addView(actions);
-            Button route=smallAction(actions,"Choose route","Choose route for " + s.p.name);
-            route.setOnClickListener(v -> connectionMode(s));
+            Button route=smallAction(actions,"Routing","Configure routing for " + s.p.name);
+            route.setOnClickListener(v -> connectionMode(s,false));
             connects.add(route);
             Button edit=smallAction(actions,"Edit","Edit " + s.p.name);
             edit.setOnClickListener(v -> edit(index));
+            if (Build.VERSION.SDK_INT>=29 && profiles.size()>1) {
+                LinearLayout priority=new LinearLayout(this);
+                card.addView(priority);
+                if (index>0) {
+                    Button move=smallAction(priority,"Move up","Increase priority of " + s.p.name);
+                    move.setOnClickListener(v -> moveProfile(index,index-1));
+                    connects.add(move);
+                }
+                if (index+1<profiles.size()) {
+                    Button move=smallAction(priority,"Move down","Decrease priority of " + s.p.name);
+                    move.setOnClickListener(v -> moveProfile(index,index+1));
+                    connects.add(move);
+                }
+            }
 
         }
         render.run();
+    }
+
+    private void moveProfile(int from,int to) {
+        Collections.swap(profiles,from,to);
+        if (!saveProfiles()) Collections.swap(profiles,from,to);
+        redraw();
     }
 
     private Button smallAction(LinearLayout row,String text,String contract) {
@@ -539,30 +630,54 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void connectionMode(Saved saved) {
-        String[] options = {"VPN: all apps", "VPN: only selected apps", "VPN: exclude selected apps", "Local SOCKS5 only"};
-        AlertDialog chooser = new AlertDialog.Builder(this).setTitle(saved.p.name).setItems(options,(dialog,index) -> {
-            if (index == RoutePreference.SOCKS) { rememberRoute(saved,null); begin(saved,null); }
-            else if (index == VpnBridge.ALL) consent(saved,new VpnBridge.Scope(index,Collections.emptySet()));
-            else pickApps(saved,index);
+    private void connectionMode(Saved saved,boolean connect) {
+        boolean modern=Build.VERSION.SDK_INT>=29;
+        String[] options=modern
+            ? new String[]{"VPN: all apps", "VPN: only selected apps", "VPN: exclude selected apps", "Local SOCKS5 only"}
+            : new String[]{"VPN: all apps", "Local SOCKS5 only"};
+        AlertDialog chooser = new AlertDialog.Builder(this).setTitle(saved.p.name).setItems(options,(dialog,position) -> {
+            int index=(!modern && position==1) ? RoutePreference.SOCKS : position;
+            if (index == RoutePreference.SOCKS) {
+                rememberRoute(saved,null);
+                if (connect) begin(saved,null);
+            } else if (index == VpnBridge.ALL) applyRoute(saved,new VpnBridge.Scope(index,Collections.emptySet()),connect);
+            else pickApps(saved,index,connect);
         }).setNegativeButton("Cancel",null).create();
         showConnectionDialog(chooser);
     }
 
-    private void pickApps(Saved saved, int mode) {
+    private void applyRoute(Saved saved,VpnBridge.Scope scope,boolean connect) {
+        if (connect) consent(saved,scope); else rememberRoute(saved,scope);
+    }
+
+    private void pickApps(Saved saved,int mode,boolean connect) {
+        pickAppList(mode==VpnBridge.INCLUDE ? "Apps to route through VPN" : "Apps to leave outside this profile",
+            connect ? "Connect" : "Save",chosenApps(saved,mode),
+            choices -> applyRoute(saved,new VpnBridge.Scope(mode,choices),connect));
+    }
+
+    private Set<String> directChoices() {
+        return new HashSet<>(routes().getStringSet(DIRECT_APPS,Collections.emptySet()));
+    }
+
+    private Set<String> activeDirectApps() {
+        return routes().getBoolean(DIRECT_ENABLED,false) ? directChoices() : Collections.emptySet();
+    }
+
+    private void pickAppList(String title,String positive,Set<String> selected,
+                             java.util.function.Consumer<Set<String>> onSubmit) {
         Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         PackageManager pm = getPackageManager();
         Map<String,String> labels = new HashMap<>();
         for (ResolveInfo app : pm.queryIntentActivities(launcher,0)) {
             String name = app.activityInfo.packageName;
-            labels.put(name,app.loadLabel(pm).toString());
+            if (!name.equals(getPackageName())) labels.put(name,app.loadLabel(pm).toString());
         }
         List<String> packages = new ArrayList<>(labels.keySet());
         packages.sort((a,b) -> {
             int byName = labels.get(a).compareToIgnoreCase(labels.get(b));
             return byName != 0 ? byName : a.compareTo(b);
         });
-        Set<String> selected=chosenApps(saved,mode);
         selected.retainAll(labels.keySet());
         LinearLayout form=column();
         EditText search=field(form,"Find an app","",TEXT);
@@ -583,11 +698,9 @@ public final class MainActivity extends Activity {
             shown.clear();
             rows.setNotifyOnChange(false);
             rows.clear();
-            for(String pkg:packages) {
-                String name=labels.get(pkg);
-                if (!RoutePreference.matchesApp(name,pkg,query)) continue;
+            for (String pkg:RoutePreference.matchingApps(packages,labels,selected,query)) {
                 shown.add(pkg);
-                rows.add(name + "\n" + pkg);
+                rows.add(labels.get(pkg) + "\n" + pkg);
             }
             list.clearChoices();
             rows.notifyDataSetChanged();
@@ -596,33 +709,42 @@ public final class MainActivity extends Activity {
         };
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
-            @Override public void onTextChanged(CharSequence s,int start,int before,int count) { refresh.run(); }
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count) {
+                refresh.run();
+                if (!shown.isEmpty()) list.setSelection(0);
+            }
             @Override public void afterTextChanged(Editable s) {}
         });
         list.setOnItemClickListener((parent,view,position,id) -> {
             if (position<0 || position>=shown.size()) return;
-            if (list.isItemChecked(position)) selected.add(shown.get(position));
-            else selected.remove(shown.get(position));
-            showCount.run();
+            int first=list.getFirstVisiblePosition();
+            View top=list.getChildAt(0);
+            int offset=top==null ? 0 : top.getTop();
+            String pkg=shown.get(position);
+            if (list.isItemChecked(position)) selected.add(pkg); else selected.remove(pkg);
+            refresh.run();
+            // Keep the viewport instead of jumping to the top when checking an
+            // app further down a long list.
+            if (first>0 && first<shown.size()) list.setSelectionFromTop(first,offset);
         });
         refresh.run();
-        AlertDialog picker = new AlertDialog.Builder(this).setTitle(mode == VpnBridge.INCLUDE ? "Apps to route through VPN" : "Apps to leave outside VPN")
-            .setView(form).setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();
+        AlertDialog picker = new AlertDialog.Builder(this).setTitle(title)
+            .setView(form).setNegativeButton("Cancel",null).setPositiveButton(positive,null).create();
         picker.setOnShowListener(d -> {
             if (picker.getWindow()!=null) picker.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                 try {
-                    VpnBridge.Scope scope = new VpnBridge.Scope(mode,selected);
+                    onSubmit.accept(selected);
                     picker.dismiss();
-                    consent(saved,scope);
                 } catch (IllegalArgumentException e) { toast(e.getMessage()); }
             });
         });
         showConnectionDialog(picker);
     }
 
-    private void consent(Saved saved, VpnBridge.Scope scope) {
+    private void consent(Saved saved, VpnBridge.Scope rawScope) {
+        VpnBridge.Scope scope=new VpnBridge.Scope(rawScope.mode,rawScope.packages,activeDirectApps());
         Intent request = VpnService.prepare(this);
         if (request == null) { rememberRoute(saved,scope); begin(saved,scope); return; }
         consentProfile = saved; consentScope = scope;
@@ -631,20 +753,49 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        if (pendingMultiConsent!=null) {
+            out.putInt("multi-consent-count",pendingMultiConsent.profiles.length);
+            out.putStringArrayList("multi-consent-direct",new ArrayList<>(pendingMultiConsent.apps[0].directPackages));
+            for(int i=0;i<pendingMultiConsent.profiles.length;i++) {
+                out.putInt("multi-consent-mode-"+i,pendingMultiConsent.apps[i].mode);
+                out.putString("multi-consent-profile-"+i,pendingMultiConsent.profiles[i].id);
+                out.putStringArrayList("multi-consent-apps-"+i,new ArrayList<>(pendingMultiConsent.apps[i].packages));
+            }
+        }
         if (consentProfile != null && consentScope != null) {
             out.putString("route-consent-profile",consentProfile.id);
             out.putInt("route-consent-mode",consentScope.mode);
             out.putStringArrayList("route-consent-apps",new ArrayList<>(consentScope.packages));
+            out.putStringArrayList("route-consent-direct",new ArrayList<>(consentScope.directPackages));
         }
     }
     private void restoreConsent(Bundle in) {
         if (in == null) return;
+        int size=in.getInt("multi-consent-count",0);
+        if (size>=2 && size<=MultiVpnBridge.MAX_PROFILES) {
+            List<String> direct=in.getStringArrayList("multi-consent-direct");
+            Saved[] selected=new Saved[size];
+            VpnBridge.Scope[] scopes=new VpnBridge.Scope[size];
+            Set<String> seen=new HashSet<>();
+            try {
+                for (int i=0;i<size;i++) {
+                    String id=in.getString("multi-consent-profile-"+i);
+                    ArrayList<String> pkgs=in.getStringArrayList("multi-consent-apps-"+i);
+                    if (id==null || pkgs==null || !seen.add(id)) throw new IllegalArgumentException();
+                    for (Saved saved:profiles) if(id.equals(saved.id)) selected[i]=saved;
+                    if (selected[i]==null) throw new IllegalArgumentException();
+                    scopes[i]=new VpnBridge.Scope(in.getInt("multi-consent-mode-"+i,-1),pkgs,direct==null ? Collections.emptyList() : direct);
+                }
+                pendingMultiConsent=new MultiSelection(selected,scopes);
+            } catch (IllegalArgumentException ignored) {}
+        }
         String id = in.getString("route-consent-profile");
         ArrayList<String> apps=in.getStringArrayList("route-consent-apps");
         if (id==null || apps==null) return;
         for (Saved saved:profiles) if (id.equals(saved.id)) {
             try {
-                consentScope=new VpnBridge.Scope(in.getInt("route-consent-mode",-1),apps);
+                List<String> direct=in.getStringArrayList("route-consent-direct");
+                consentScope=new VpnBridge.Scope(in.getInt("route-consent-mode",-1),apps,direct==null ? Collections.emptyList() : direct);
                 consentProfile=saved;
             } catch (IllegalArgumentException ignored) {}
             return;
@@ -653,6 +804,12 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
+        if (request == MULTI_CONSENT) {
+            MultiSelection selection=pendingMultiConsent;
+            pendingMultiConsent=null;
+            if (result==RESULT_OK && selection!=null) multiCredentials(selection);
+            return;
+        }
         if (request == VPN_CONSENT) {
             Saved profile = consentProfile; VpnBridge.Scope scope = consentScope;
             consentProfile = null; consentScope = null;
@@ -669,8 +826,120 @@ public final class MainActivity extends Activity {
         if (auth != null && !auth.closed) copyKey(auth,document);
     }
 
+    private static final class MultiSelection {
+        final Saved[] profiles;
+        final VpnBridge.Scope[] apps;
+        MultiSelection(Saved[] profiles,VpnBridge.Scope[] apps) { this.profiles=profiles; this.apps=apps; }
+    }
+
+    private void connectSelected() {
+        if (Build.VERSION.SDK_INT<29 || TunnelService.busy || starting) return;
+        List<Saved> ordered=new ArrayList<>();
+        for (Saved saved:profiles) if (selectedProfiles.contains(saved.id)) ordered.add(saved);
+        if (ordered.isEmpty() || ordered.size()>MultiVpnBridge.MAX_PROFILES) return;
+        if (ordered.size()==1) { quickConnect(ordered.get(0)); return; }
+        VpnBridge.Scope[] scopes=new VpnBridge.Scope[ordered.size()];
+        Set<String> direct=activeDirectApps();
+        for (int i=0;i<ordered.size();i++) {
+            Saved saved=ordered.get(i);
+            int mode=rememberedMode(saved);
+            if (mode==RoutePreference.UNKNOWN || mode==RoutePreference.SOCKS) {
+                toast("Set VPN routing for " + saved.p.name + " before starting together.");
+                connectionMode(saved,false);
+                return;
+            }
+            Set<String> selected=mode==VpnBridge.ALL ? Collections.emptySet() : chosenApps(saved,mode);
+            if (mode==VpnBridge.INCLUDE && !hasInstalledChoice(selected)) {
+                toast("Select installed apps for " + saved.p.name + ".");
+                pickApps(saved,mode,false);
+                return;
+            }
+            scopes[i]=new VpnBridge.Scope(mode,selected,direct);
+        }
+        MultiSelection selection=new MultiSelection(ordered.toArray(new Saved[0]),scopes);
+        Intent request=VpnService.prepare(this);
+        if (request==null) multiCredentials(selection);
+        else { pendingMultiConsent=selection; startActivityForResult(request,MULTI_CONSENT); }
+    }
+
+    private void multiCredentials(MultiSelection selection) {
+        LinearLayout form=column();
+        int size=selection.profiles.length;
+        EditText[][] fields=new EditText[size][2];
+        for (int i=0;i<size;i++) {
+            Saved s=selection.profiles[i];
+            if (s.destKey.isEmpty() || s.destPassphrase)
+                fields[i][0]=field(form,s.p.name + (s.destKey.isEmpty() ? " · SSH password" : " · key passphrase"),"",PASSWORD);
+            if (s.p.jump!=null && (s.jumpKey.isEmpty() || s.jumpPassphrase))
+                fields[i][1]=field(form,s.p.name + (s.jumpKey.isEmpty() ? " · jump password" : " · jump key passphrase"),"",PASSWORD);
+        }
+        if (form.getChildCount()==0) {
+            String[][] passwords=new String[size][2];
+            for (String[] row:passwords) Arrays.fill(row,"");
+            launchMulti(selection,passwords);
+            return;
+        }
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Connect selected profiles").setView(scroll)
+            .setNegativeButton("Cancel",null).setPositiveButton("Connect",null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String[][] passwords=new String[size][2];
+            for(int i=0;i<size;i++) for(int j=0;j<2;j++) {
+                EditText f=fields[i][j]; passwords[i][j]=f==null ? "" : f.getText().toString();
+                if (f!=null && passwords[i][j].isEmpty()) { toast("Enter the required credentials."); return; }
+            }
+            for (EditText[] row:fields) for (EditText field:row) if(field!=null) field.setText("");
+            dialog.dismiss();
+            launchMulti(selection,passwords);
+        }));
+        showConnectionDialog(dialog);
+    }
+
+    private void launchMulti(MultiSelection selection,String[][] passwords) {
+        if (starting || TunnelService.busy || TunnelService.pending!=null || TunnelService.pendingMulti!=null) return;
+        starting=true;
+        TunnelService.trace.reset();
+        render.run();
+        new Thread(() -> {
+            ArrayList<TunnelService.Config> configs=new ArrayList<>();
+            try {
+                for (int i=0;i<selection.profiles.length;i++) {
+                    Saved s=selection.profiles[i]; byte[] dst=readKey(s.destKey), jump=null;
+                    try {
+                        jump=readKey(s.jumpKey);
+                        configs.add(new TunnelService.Config(s.p,new Tunnel.Login(s.p.target,passwords[i][0],dst),
+                            s.p.jump==null ? null : new Tunnel.Login(s.p.jump,passwords[i][1],jump),selection.apps[i]));
+                    } catch (IOException | RuntimeException e) {
+                        if (dst!=null) Arrays.fill(dst,(byte)0);
+                        if (jump!=null) Arrays.fill(jump,(byte)0);
+                        throw e;
+                    }
+                }
+                ui.post(() -> {
+                    starting=false;
+                    if (isDestroyed() || TunnelService.busy || TunnelService.pending!=null || TunnelService.pendingMulti!=null) {
+                        for (TunnelService.Config cfg:configs) cfg.erase();
+                        render.run(); return;
+                    }
+                    TunnelService.pendingMulti=configs;
+                    try { startForegroundService(new Intent(this,TunnelService.class)); }
+                    catch(RuntimeException e) {
+                        TunnelService.pendingMulti=null;
+                        for(TunnelService.Config cfg:configs) cfg.erase();
+                        toast("Could not start the VPN."); render.run(); return;
+                    }
+                    render.run();
+                });
+            } catch(IOException | RuntimeException e) {
+                for (TunnelService.Config cfg:configs) cfg.erase();
+                ui.post(() -> { starting=false; if (!isDestroyed()) { toast("Could not read one of the SSH key files."); render.run(); } });
+            } finally { for(String[] row:passwords) Arrays.fill(row,null); }
+        },"ssh-multi-credentials").start();
+    }
+
     private void begin(Saved s,VpnBridge.Scope scope) {
-        if (TunnelService.busy || TunnelService.pending != null || starting) return;
+        if (TunnelService.busy || TunnelService.pending != null || TunnelService.pendingMulti != null || starting) return;
         boolean needTarget = s.destKey.isEmpty() || s.destPassphrase;
         boolean needJump = s.p.jump != null && (s.jumpKey.isEmpty() || s.jumpPassphrase);
         if (!needTarget && !needJump) { launch(s,"","",scope); return; }
@@ -706,7 +975,7 @@ public final class MainActivity extends Activity {
                     s.p.jump == null ? null : new Tunnel.Login(s.p.jump,js,j),scope);
                 ui.post(() -> {
                     starting = false;
-                    if (isDestroyed() || TunnelService.busy || TunnelService.pending != null) { cfg.erase(); render.run(); return; }
+                    if (isDestroyed() || TunnelService.busy || TunnelService.pending != null || TunnelService.pendingMulti != null) { cfg.erase(); render.run(); return; }
                     TunnelService.pending = cfg;
                     render.run();
                     try { startForegroundService(new Intent(this,TunnelService.class)); }

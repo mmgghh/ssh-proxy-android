@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3 preview
+
+- Remember checked profiles across application restarts without connecting automatically.
+- Put checked apps first in Include, Exclude and Direct pickers.
+- Verify dashboard selection after an app process restart on a disposable Android emulator.
+
+
 ## 0.5.0 preview
 
 - Show the current profile and routing scope together, and distinguish a retrying VPN from a local SOCKS proxy.
