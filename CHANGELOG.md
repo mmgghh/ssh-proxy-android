@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.4 preview
+
+- Add optional authenticated SOCKS5 access on the phone for each active VPN profile.
+- Require unique configured ports in batch and keep app proxy credentials private.
+
+
 ## 0.6.3 preview
 
 - Remember checked profiles across application restarts without connecting automatically.

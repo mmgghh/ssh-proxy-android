@@ -18,6 +18,13 @@ Maintained by [MG](https://github.com/mmgghh).
 Check up to four saved profiles on Android 10 or later and tap **Start selected profiles**. Checkmarks are remembered on this device, but opening the app does not connect. Profiles are evaluated in the visible order. **Direct** wins over any SSH rule; apps that do not match an active profile are blocked while the VPN is running. Include, Exclude and Direct pickers group checked apps first and keep search selections intact. An assigned app does not fall back during a retry. Android resumes normal networking when you deliberately disconnect the VPN unless separate Android blocking is enabled.
 
 
+### Optional local SOCKS5 alongside VPN mode
+
+In a profile’s **Routing** menu, enable **VPN add-on: authenticated local SOCKS5**. The add-on is off by default. It listens at `127.0.0.1` on that profile’s **Local SOCKS** port while its SSH session is connected, not on Wi-Fi or the LAN. Select **Local SOCKS5 login** to view the generated password; configure a same-device SOCKS5 client with username `proxy` and that password. Use a distinct port for each enabled profile you start together.
+
+An excluded app can explicitly use this proxy for TCP connections. Its other connections still follow the same VPN routing rules. A profile’s listener stops while that SSH session retries and returns on the same port when it reconnects. A busy port is reported without bringing down VPN routing. The password stays in encrypted app-private storage and is not included in profile exports.
+
+
 ## Install
 
 Download the signed preview APK and checksum from [GitHub Releases](https://github.com/mmgghh/ssh-proxy-android/releases), or build it using the steps below. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.

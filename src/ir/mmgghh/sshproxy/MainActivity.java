@@ -1002,7 +1002,9 @@ public final class MainActivity extends Activity {
                 });
             } catch(IOException | RuntimeException e) {
                 for (TunnelService.Config cfg:configs) cfg.erase();
-                ui.post(() -> { starting=false; if (!isDestroyed()) { toast("Could not read one of the SSH key files."); render.run(); } });
+                String error=e instanceof LocalSocksSettings.CredentialError ? "Could not access a local SOCKS5 password."
+                    : "Could not read one of the SSH key files.";
+                ui.post(() -> { starting=false; if (!isDestroyed()) { toast(error); render.run(); } });
             } finally { for(String[] row:passwords) Arrays.fill(row,null); }
         },"ssh-multi-credentials").start();
     }

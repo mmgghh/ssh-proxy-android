@@ -2,4 +2,5 @@
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
     <application android:label="SSH Proxy service test" />
     <instrumentation android:name="ir.mmgghh.sshproxy.test.LocalProxyServiceSmoke" android:targetPackage="ir.mmgghh.sshproxy" />
+    <instrumentation android:name="ir.mmgghh.sshproxy.test.VpnSmoke" android:targetPackage="ir.mmgghh.sshproxy" />
 </manifest>

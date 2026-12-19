@@ -23,7 +23,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$tmp/classes" "$tmp/dex"
-java -jar "$ECJ_JAR" -1.8 -nowarn -classpath "$ANDROID_JAR" -d "$tmp/classes" tests/device/LocalProxy{ServiceSmoke,Probe}.java
+java -jar "$ECJ_JAR" -1.8 -nowarn -classpath "$ANDROID_JAR" -d "$tmp/classes" tests/device/LocalProxy{ServiceSmoke,Probe}.java tests/device/VpnSmoke.java
 (cd "$tmp/classes"; zip -q -r "$tmp/test.jar" .)
 "$BUILD_TOOLS/d8" --min-api 34 --lib "$ANDROID_JAR" --output "$tmp/dex" "$tmp/test.jar"
 for kind in Service Probe; do
@@ -37,7 +37,8 @@ done
 "$adb" install -r "$tmp/Service.apk"
 "$adb" install -r "$tmp/Probe.apk"
 if [[ ${CHECK_PROXY_SETTINGS_UI:-0} == 1 ]]; then
-    tests/device/run-preferences.sh
+    "$adb" shell am instrument -w -e localSocksUi true ir.mmgghh.sshproxy.proxytest/ir.mmgghh.sshproxy.test.VpnSmoke | tee "$tmp/ui.log"
+    grep -q "^PASS Android profile local SOCKS5 settings" "$tmp/ui.log"
 fi
 "${PYTHON:-python3}" tests/device/local_proxy_fixture.py "$tmp/fixture" &
 fixture=$!
