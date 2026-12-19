@@ -34,6 +34,20 @@ final class AndroidKeyVault {
         return new KeyVault(new File(context.getNoBackupFilesDir(),"ssh-keys"),master());
     }
 
+    private KeyVault localSocksStorage() throws IOException, GeneralSecurityException {
+        return new KeyVault(new File(context.getNoBackupFilesDir(),"local-socks"),master());
+    }
+
+    String storeLocalSocksPassword(byte[] password) throws IOException, GeneralSecurityException {
+        return localSocksStorage().copy(password);
+    }
+    byte[] readLocalSocksPassword(String ref) throws IOException, GeneralSecurityException {
+        return localSocksStorage().read(ref);
+    }
+    void deleteLocalSocksPassword(String ref) throws IOException, GeneralSecurityException {
+        localSocksStorage().delete(ref);
+    }
+
     static final class Imported {
         final String reference;
         final boolean requiresPassphrase;

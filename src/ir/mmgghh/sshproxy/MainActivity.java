@@ -42,6 +42,8 @@ public final class MainActivity extends Activity {
     private AuthEditor selecting;
     private AlertDialog editorDialog, connectionDialog;
     private AndroidKeyVault vault;
+    private LocalSocksSettings localSocks;
+    private AlertDialog localSocksCredentials;
     private static final int PICK_KEY = 1, EXPORT_PROFILES = 3, IMPORT_PROFILES = 4, VPN_CONSENT = 5;
     private Saved consentProfile;
     private VpnBridge.Scope consentScope;
@@ -86,6 +88,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         vault = new AndroidKeyVault(this);
+        localSocks = new LocalSocksSettings(this,vault);
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = column();
         scroll.setFillViewport(true);
@@ -299,6 +302,7 @@ public final class MainActivity extends Activity {
     }
 
     private void forgetRoute(Saved saved) {
+        localSocks.forget(saved.id);
         routes().edit().remove(RoutePreference.remembered(saved.id))
             .remove(RoutePreference.selected(saved.id,RoutePreference.INCLUDE))
             .remove(RoutePreference.selected(saved.id,RoutePreference.EXCLUDE)).apply();
@@ -377,6 +381,8 @@ public final class MainActivity extends Activity {
             label(card,s.p.target.display() + (s.p.jump == null ? "" : " via " + s.p.jump.display())).setTextColor(TEXT_MUTED);
             int mode=rememberedMode(s);
             label(card,RoutePreference.describe(mode,chosenApps(s,mode).size(),s.p.localPort)).setTextColor(TEXT_MUTED);
+            if (localSocks.enabled(s.id))
+                label(card,"VPN add-on · SOCKS5 at 127.0.0.1:" + s.p.localPort).setTextColor(TEXT_MUTED);
             if (Build.VERSION.SDK_INT>=29) {
                 CheckBox select=new CheckBox(this);
                 select.setText("Select " + s.p.name);
@@ -632,10 +638,13 @@ public final class MainActivity extends Activity {
 
     private void connectionMode(Saved saved,boolean connect) {
         boolean modern=Build.VERSION.SDK_INT>=29;
-        String[] options=modern
-            ? new String[]{"VPN: all apps", "VPN: only selected apps", "VPN: exclude selected apps", "Local SOCKS5 only"}
-            : new String[]{"VPN: all apps", "Local SOCKS5 only"};
-        AlertDialog chooser = new AlertDialog.Builder(this).setTitle(saved.p.name).setItems(options,(dialog,position) -> {
+        List<String> options=new ArrayList<>(modern
+            ? Arrays.asList("VPN: all apps", "VPN: only selected apps", "VPN: exclude selected apps", "Local SOCKS5 only")
+            : Arrays.asList("VPN: all apps", "Local SOCKS5 only"));
+        if (!connect) options.add("VPN add-on: authenticated local SOCKS5");
+        AlertDialog chooser = new AlertDialog.Builder(this).setTitle(saved.p.name)
+            .setItems(options.toArray(new String[0]),(dialog,position) -> {
+            if (!connect && position==options.size()-1) { editLocalSocks(saved); return; }
             int index=(!modern && position==1) ? RoutePreference.SOCKS : position;
             if (index == RoutePreference.SOCKS) {
                 rememberRoute(saved,null);
@@ -644,6 +653,56 @@ public final class MainActivity extends Activity {
             else pickApps(saved,index,connect);
         }).setNegativeButton("Cancel",null).create();
         showConnectionDialog(chooser);
+    }
+
+    private boolean connectionInProgress() {
+        return starting || TunnelService.busy || TunnelService.pending!=null || TunnelService.pendingMulti!=null;
+    }
+
+    private void editLocalSocks(Saved saved) {
+        if (connectionInProgress()) { toast("Disconnect before changing local SOCKS5 settings."); return; }
+        LinearLayout form=column();
+        CheckBox enable=new CheckBox(this);
+        enable.setText("Enable local SOCKS5 while connected in VPN mode");
+        enable.setChecked(localSocks.enabled(saved.id));
+        form.addView(enable);
+        label(form,"Available only on this device at 127.0.0.1:" + saved.p.localPort + ". The app using it must support SOCKS5 credentials. Username: proxy.");
+        label(form,"Use a different Local SOCKS port for each profile you run together. Change the port in Edit profile.");
+        Button reveal=button(form,"Show local SOCKS5 password");
+        reveal.setEnabled(localSocks.enabled(saved.id));
+        reveal.setOnClickListener(v -> showLocalSocksPassword(saved));
+        AlertDialog settings=new AlertDialog.Builder(this).setTitle("VPN local SOCKS5")
+            .setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        settings.setOnShowListener(d -> settings.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (connectionInProgress()) { toast("Disconnect before changing local SOCKS5 settings."); return; }
+            try {
+                localSocks.setEnabled(saved.id,enable.isChecked());
+                settings.dismiss();
+                redraw();
+            } catch (LocalSocksSettings.CredentialError e) { toast("Could not save local SOCKS5 settings."); }
+        }));
+        showConnectionDialog(settings);
+    }
+
+    private void showLocalSocksPassword(Saved saved) {
+        try {
+            String password=localSocks.password(saved.id);
+            if (password==null) { toast("Save the enabled setting first."); return; }
+            LinearLayout form=column();
+            label(form,"Endpoint: 127.0.0.1:" + saved.p.localPort + " · Username: proxy");
+            TextView secret=label(form,password);
+            secret.setSaveEnabled(false);
+            secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            if (Build.VERSION.SDK_INT>=29) secret.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+            secret.setTextClassifier(android.view.textclassifier.TextClassifier.NO_OP);
+            secret.setTextIsSelectable(true);
+            localSocksCredentials=new AlertDialog.Builder(this).setTitle("Local SOCKS5 password")
+                .setView(form).setPositiveButton("Close",null).create();
+            localSocksCredentials.setOnDismissListener(d -> { secret.setText(""); localSocksCredentials=null; });
+            if (localSocksCredentials.getWindow()!=null)
+                localSocksCredentials.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            localSocksCredentials.show();
+        } catch (LocalSocksSettings.CredentialError e) { toast("Could not access the local SOCKS5 password."); }
     }
 
     private void applyRoute(Saved saved,VpnBridge.Scope scope,boolean connect) {
@@ -840,6 +899,7 @@ public final class MainActivity extends Activity {
         if (ordered.size()==1) { quickConnect(ordered.get(0)); return; }
         VpnBridge.Scope[] scopes=new VpnBridge.Scope[ordered.size()];
         Set<String> direct=activeDirectApps();
+        Set<Integer> proxyPorts=new HashSet<>();
         for (int i=0;i<ordered.size();i++) {
             Saved saved=ordered.get(i);
             int mode=rememberedMode(saved);
@@ -852,6 +912,10 @@ public final class MainActivity extends Activity {
             if (mode==VpnBridge.INCLUDE && !hasInstalledChoice(selected)) {
                 toast("Select installed apps for " + saved.p.name + ".");
                 pickApps(saved,mode,false);
+                return;
+            }
+            if (localSocks.enabled(saved.id) && !proxyPorts.add(saved.p.localPort)) {
+                toast("Active VPN profiles with local SOCKS5 must use different ports. Change the Local SOCKS port in Edit profile.");
                 return;
             }
             scopes[i]=new VpnBridge.Scope(mode,selected,direct);
@@ -909,7 +973,7 @@ public final class MainActivity extends Activity {
                     try {
                         jump=readKey(s.jumpKey);
                         configs.add(new TunnelService.Config(s.p,new Tunnel.Login(s.p.target,passwords[i][0],dst),
-                            s.p.jump==null ? null : new Tunnel.Login(s.p.jump,passwords[i][1],jump),selection.apps[i]));
+                            s.p.jump==null ? null : new Tunnel.Login(s.p.jump,passwords[i][1],jump),selection.apps[i],localSocks.password(s.id)));
                     } catch (IOException | RuntimeException e) {
                         if (dst!=null) Arrays.fill(dst,(byte)0);
                         if (jump!=null) Arrays.fill(jump,(byte)0);
@@ -972,7 +1036,7 @@ public final class MainActivity extends Activity {
                 j = readKey(s.jumpKey);
                 if (j != null) TunnelService.trace.add(reading,KeyVault.containsRef(s.jumpKey) ? "Loaded key from private app storage" : "Android opened the selected key file");
                 TunnelService.Config cfg = new TunnelService.Config(s.p,new Tunnel.Login(s.p.target,ds,d),
-                    s.p.jump == null ? null : new Tunnel.Login(s.p.jump,js,j),scope);
+                    s.p.jump == null ? null : new Tunnel.Login(s.p.jump,js,j),scope,scope==null ? null : localSocks.password(s.id));
                 ui.post(() -> {
                     starting = false;
                     if (isDestroyed() || TunnelService.busy || TunnelService.pending != null || TunnelService.pendingMulti != null) { cfg.erase(); render.run(); return; }
@@ -989,12 +1053,14 @@ public final class MainActivity extends Activity {
             } catch (IOException | SecurityException e) {
                 if (d != null) Arrays.fill(d,(byte)0);
                 if (j != null) Arrays.fill(j,(byte)0);
-                TunnelService.trace.add(reading,"Android could not read the selected key file");
+                boolean proxy=e instanceof LocalSocksSettings.CredentialError;
+                if (!proxy) TunnelService.trace.add(reading,"Android could not read the selected key file");
                 String role = reading;
                 ui.post(() -> {
                     starting = false;
                     if (!isDestroyed()) {
-                        TunnelService.status = role + " key file could not be read. Choose it again in Edit profile.";
+                        TunnelService.status = proxy ? "Could not access the local SOCKS5 password."
+                            : role + " key file could not be read. Choose it again in Edit profile.";
                         render.run();
                         toast(TunnelService.status);
                     }
@@ -1062,5 +1128,5 @@ public final class MainActivity extends Activity {
         TunnelService.unobserve(render);
         super.onPause();
     }
-    @Override protected void onDestroy() { if (trustDialog != null) trustDialog.dismiss(); if (editorDialog != null) editorDialog.dismiss(); if (connectionDialog != null) connectionDialog.dismiss(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (localSocksCredentials != null) localSocksCredentials.dismiss(); if (trustDialog != null) trustDialog.dismiss(); if (editorDialog != null) editorDialog.dismiss(); if (connectionDialog != null) connectionDialog.dismiss(); super.onDestroy(); }
 }
