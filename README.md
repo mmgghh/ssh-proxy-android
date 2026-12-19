@@ -45,7 +45,7 @@ The preview supports one jump host, not arbitrary OpenSSH options, ProxyCommand,
 
 ## TCP VPN
 
-Use **Choose route** on a profile to select **VPN: all apps**, **VPN: only selected apps**, or **VPN: exclude selected apps**. Use the search field to find launchable apps by name or package. Selections stay checked as you filter. The all-apps option covers background traffic as well. Android permits one active VPN per user/profile. Only approve the Android prompt if replacing any running VPN is intended.
+Use **Routing** on a profile to select **VPN: all apps**, **VPN: only selected apps**, or **VPN: exclude selected apps**. Use the search field to find launchable apps by name or package. Selections stay checked as you filter. The all-apps option covers background traffic as well. Android permits one active VPN per user/profile. Only approve the Android prompt if replacing any running VPN is intended.
 
 The app routes IPv4 and IPv6 TCP through the final SSH server, including when you use a jump host. The server must allow SSH TCP forwarding; it does not need a VPN service. Android's ordinary DNS queries to the configured resolvers (1.1.1.1 and 1.0.0.1) are converted to DNS over TCP through SSH. Other UDP, including QUIC and most voice or gaming media, is not forwarded. Resolving the SSH entry hostname itself uses the underlying network so the tunnel can reconnect; using an IP literal avoids that lookup. A resolver must be reachable over TCP from the SSH exit host. Only the Android-to-SSH segment is encrypted by SSH.
 
@@ -78,5 +78,6 @@ The VPN packet bridge uses hev-socks5-tunnel 2.21.0 ([source and build](https://
 Run `tests/run-jvm.sh` with `JSCH_JAR`, `BCPROV_JAR`, and `JSON_JAR` pointing to the dependencies pinned in `tests/jvm-deps.sha256`. Use a JDK, Python with Paramiko, curl, and OpenSSH’s `ssh-keygen`. The suite covers profile parsing, key storage, DNS framing, local SOCKS authentication, host trust, jump forwarding, and reconnect.
 
 Run `tests/verify-apk.sh <apk> [expected-certificate-sha256]` with `readelf` (binutils) installed to verify the APK signature, 16 KiB ZIP and ELF alignment, launcher resources, native ABIs, and absence of debug mode. Test the Android service on a **disposable emulator**, not a phone with an active VPN: the instrumentation harness changes the emulator’s network settings. Verify the three routing modes, TCP/DNS, blocked UDP, a real SSH interruption, reconnect without direct fallback, and Disconnect. Run the test with `ANDROID_SERIAL=emulator-5554 tests/device/run-vpn.sh <apk>` using the same preview keystore and build-tools environment.
+For the preference UI check, use `tests/device/run-preferences.sh` with the disposable emulator, locally signed APK, and matching local test keystore. The harness replaces that emulator app instance’s saved test profiles.
 
 [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Stable release checklist](docs/STABILITY.md)
