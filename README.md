@@ -13,6 +13,11 @@ Maintained by [MG](https://github.com/mmgghh).
 - Save multiple profiles, export connection settings, and store encrypted private-key copies on the device.
 - VPN mode carries TCP and ordinary DNS, not general UDP. It is not Android Always-on lockdown.
 
+### Ordered profiles
+
+Check up to four saved profiles on Android 10 or later and tap **Start selected profiles**. Checkmarks are remembered on this device, but opening the app does not connect. Profiles are evaluated in the visible order. **Direct** wins over any SSH rule; apps that do not match an active profile are blocked while the VPN is running. Include, Exclude and Direct pickers group checked apps first and keep search selections intact. An assigned app does not fall back during a retry. Android resumes normal networking when you deliberately disconnect the VPN unless separate Android blocking is enabled.
+
+
 ## Install
 
 Download the signed preview APK and checksum from [GitHub Releases](https://github.com/mmgghh/ssh-proxy-android/releases), or build it using the steps below. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
