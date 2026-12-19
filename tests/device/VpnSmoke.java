@@ -28,6 +28,12 @@ public final class VpnSmoke extends Instrumentation {
         Bundle result=new Bundle();
         try {
             app=getTargetContext();
+            if ("true".equals(args.getString("localSocksUi"))) {
+                verifyLocalSocksUi();
+                result.putString("stream","\nPASS Android profile local SOCKS5 settings, private credential, and duplicate port guard.\n");
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
             exercise();
             result.putString("stream",(direct ? "\nPASS" : "\nPARTIAL")+" Android VPN: all/include/exclude routing, IPv4/IPv6 TCP, DNS tunneled, UDP blocked, screen-off TCP, routes retained during SSH retry, traffic restored after reconnect. Direct baseline: " + direct + ".\n");
             finish(Activity.RESULT_OK,result);
@@ -218,6 +224,146 @@ public final class VpnSmoke extends Instrumentation {
         waitForIdleSync();
         return activity;
     }
+    private AlertDialog openLocalSocksSettings(Activity activity,String profile) throws Exception {
+        boolean[] acted={false};
+        runOnMainSync(() -> {
+            View button=findByDescription(activity.getWindow().getDecorView(),"Configure routing for "+profile);
+            if (button!=null && button.isEnabled()) acted[0]=button.performClick();
+        });
+        if (!acted[0]) throw new AssertionError("Profile Routing action missing");
+        ListView menu=dialog(activity).getListView();
+        runOnMainSync(() -> {
+            for (int i=0;i<menu.getAdapter().getCount();i++) {
+                if ("VPN add-on: authenticated local SOCKS5".equals(menu.getAdapter().getItem(i))) {
+                    menu.performItemClick(null,i,menu.getAdapter().getItemId(i));
+                    return;
+                }
+            }
+        });
+        AlertDialog settings=dialog(activity);
+        dialogView(settings,android.widget.CheckBox.class,"Enable local SOCKS5 while connected in VPN mode");
+        return settings;
+    }
+
+    private void enableLocalSocks(Activity activity,String profile) throws Exception {
+        AlertDialog settings=openLocalSocksSettings(activity,profile);
+        android.widget.CheckBox enabled=dialogView(settings,android.widget.CheckBox.class,null);
+        android.widget.Button reveal=dialogView(settings,android.widget.Button.class,"Show local SOCKS5 password");
+        boolean[] defaultOff={false};
+        runOnMainSync(() -> {
+            defaultOff[0]=!enabled.isChecked() && !reveal.isEnabled();
+            enabled.performClick();
+            settings.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        });
+        if (!defaultOff[0]) throw new AssertionError("New profile SOCKS5 setting must be off and password hidden");
+        waitForIdleSync();
+    }
+
+    private String revealedLocalSocksPassword(Activity activity,String profile) throws Exception {
+        AlertDialog settings=openLocalSocksSettings(activity,profile);
+        android.widget.CheckBox enabled=dialogView(settings,android.widget.CheckBox.class,null);
+        android.widget.Button reveal=dialogView(settings,android.widget.Button.class,"Show local SOCKS5 password");
+        Field secretDialog=field(activity.getClass(),"localSocksCredentials");
+        if (secretDialog.get(activity)!=null) throw new AssertionError("Password was revealed without a deliberate action");
+        boolean[] available={false};
+        runOnMainSync(() -> available[0]=enabled.isChecked() && reveal.isEnabled() && reveal.performClick());
+        if (!available[0]) throw new AssertionError("Saved SOCKS5 setting or password action was not restored");
+        AlertDialog shown=(AlertDialog)secretDialog.get(activity);
+        if (shown==null) throw new AssertionError("Password dialog missing");
+        String[] result={null};
+        boolean[] secure={false};
+        runOnMainSync(() -> {
+            secure[0]=(shown.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0;
+            result[0]=findGeneratedPassword(shown.getWindow().getDecorView());
+            shown.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        });
+        if (!secure[0] || result[0]==null) throw new AssertionError("Dedicated password not displayed securely");
+        cancelDialog(settings);
+        return result[0];
+    }
+
+    private String findGeneratedPassword(View view) {
+        if (view instanceof TextView) {
+            String text=((TextView)view).getText().toString();
+            if (text.matches("[A-Za-z0-9_-]{32}")) return text;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)view;
+            for (int i=0;i<group.getChildCount();i++) {
+                String found=findGeneratedPassword(group.getChildAt(i));
+                if (found!=null) return found;
+            }
+        }
+        return null;
+    }
+
+    private void verifyLocalSocksUi() throws Exception {
+        android.content.SharedPreferences profiles=app.getSharedPreferences("MainActivity",0);
+        android.content.SharedPreferences routes=app.getSharedPreferences("vpn-scope",0);
+        android.content.SharedPreferences proxy=app.getSharedPreferences("vpn-local-socks",0);
+        String old=profiles.getString("profiles",null);
+        Set<String> selected=routes.getStringSet("dashboard-selected-profiles",null);
+        String first=UUID.randomUUID().toString(), second=UUID.randomUUID().toString();
+        JSONObject firstFixture=new JSONObject().put("id",first).put("name","Local proxy one")
+            .put("command","test@picker-fixture.invalid:22").put("local","1080");
+        JSONObject secondFixture=new JSONObject().put("id",second).put("name","Local proxy two")
+            .put("command","test@picker-fixture.invalid:22").put("local","1080");
+        JSONArray fixture=new JSONArray().put(firstFixture).put(secondFixture);
+        Activity activity=null;
+        try {
+            if (!profiles.edit().putString("profiles",fixture.toString()).commit()
+                || !routes.edit().putInt("route:"+first,0).putInt("route:"+second,0).commit())
+                throw new AssertionError("Could not save local SOCKS5 fixture profiles");
+            activity=openDashboard();
+            enableLocalSocks(activity,"Local proxy one");
+            String password=revealedLocalSocksPassword(activity,"Local proxy one");
+            firstFixture.put("name","Local proxy renamed");
+            profiles.edit().putString("profiles",fixture.toString()).commit();
+            activity=openDashboard();
+            if (!password.equals(revealedLocalSocksPassword(activity,"Local proxy renamed")))
+                throw new AssertionError("Profile rename or reopening lost the SOCKS5 password");
+            enableLocalSocks(activity,"Local proxy two");
+            String secondPassword=revealedLocalSocksPassword(activity,"Local proxy two");
+            if (password.equals(secondPassword)) throw new AssertionError("Profiles unexpectedly share a SOCKS5 password");
+            if (proxy.getAll().containsValue(password) || proxy.getAll().containsValue(secondPassword)
+                || profiles.getString("profiles","").contains(password) || profiles.getString("profiles","").contains(secondPassword))
+                throw new AssertionError("A local SOCKS5 password was saved as plaintext profile data");
+            if (android.os.Build.VERSION.SDK_INT>=29) {
+                Activity current=activity;
+                runOnMainSync(() -> {
+                    View dashboard=current.getWindow().getDecorView();
+                    for (String name:new String[]{"Local proxy renamed","Local proxy two"}) {
+                        android.widget.CheckBox choice=findView(dashboard,android.widget.CheckBox.class,"Select "+name);
+                        if (choice!=null && !choice.isChecked()) choice.performClick();
+                    }
+                });
+                boolean[] attempted={false};
+                runOnMainSync(() -> {
+                    android.widget.Button start=findView(current.getWindow().getDecorView(),android.widget.Button.class,"Start selected profiles");
+                    attempted[0]=start!=null && start.isEnabled() && start.performClick();
+                });
+                if (!attempted[0] || field(activity.getClass(),"connectionDialog").get(activity)!=null
+                    || field(activity.getClass(),"pendingMultiConsent").get(activity)!=null
+                    || field(type("TunnelService"),"busy").getBoolean(null))
+                    throw new AssertionError("Batch connection did not reject duplicate local SOCKS5 ports before consent");
+            }
+        } finally {
+            if (activity!=null) {
+                Object settings=field(activity.getClass(),"localSocks").get(activity);
+                Method forget=settings.getClass().getDeclaredMethod("forget",String.class);
+                forget.setAccessible(true);
+                forget.invoke(settings,first); forget.invoke(settings,second);
+            }
+            android.content.SharedPreferences.Editor restoreProfiles=profiles.edit();
+            if (old==null) restoreProfiles.remove("profiles"); else restoreProfiles.putString("profiles",old);
+            restoreProfiles.commit();
+            android.content.SharedPreferences.Editor restoreRoutes=routes.edit().remove("route:"+first).remove("route:"+second);
+            if (selected==null) restoreRoutes.remove("dashboard-selected-profiles");
+            else restoreRoutes.putStringSet("dashboard-selected-profiles",selected);
+            restoreRoutes.commit();
+        }
+    }
+
     private void verifyProfileUi() throws Exception {
         android.content.SharedPreferences profiles=app.getSharedPreferences("MainActivity",0);
         android.content.SharedPreferences routes=app.getSharedPreferences("vpn-scope",0);
