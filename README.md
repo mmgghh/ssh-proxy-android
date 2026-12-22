@@ -56,7 +56,7 @@ Use **Routing** on a profile to select **VPN: all apps**, **VPN: only selected a
 
 The app routes IPv4 and IPv6 TCP through the final SSH server, including when you use a jump host. The server must allow SSH TCP forwarding; it does not need a VPN service. Android's ordinary DNS queries to the configured resolvers (1.1.1.1 and 1.0.0.1) are converted to DNS over TCP through SSH. Other UDP, including QUIC and most voice or gaming media, is not forwarded. Resolving the SSH entry hostname itself uses the underlying network so the tunnel can reconnect; using an IP literal avoids that lookup. A resolver must be reachable over TCP from the SSH exit host. Only the Android-to-SSH segment is encrypted by SSH.
 
-Apps covered by the VPN remain routed into it during automatic SSH retries; traffic does not fall back to the regular network during that time. Apps outside the VPN scope always use their normal connection. This is not Android Always-on lockdown: explicitly disconnecting, revoking Android permission, force-stopping the app, or a terminal failure can return the device to normal routing. The old SOCKS-only mode remains available and does not change Android routes.
+Apps covered by the VPN remain routed into it during automatic SSH retries; traffic does not fall back to the regular network during that time. In ordered multi-profile VPN mode, only explicitly selected Direct apps bypass SSH; unmatched apps are blocked while the VPN is running. This is not Android Always-on lockdown: explicitly disconnecting, revoking Android permission, force-stopping the app, or a terminal failure can return the device to normal routing. The old SOCKS-only mode remains available and does not change Android routes.
 
 ## Guided setup and connection diagnosis
 
@@ -66,7 +66,9 @@ Open **Tools → Check server** (or the same button inside the profile editor) f
 
 ## Profiles and private key copies
 
-In **Tools**, use **Export profiles** to create a JSON backup and **Import profiles** to add it back. The file contains profile names, SSH hostnames and usernames, jump configuration, and SOCKS ports. It does not contain passwords, passphrases, keys, file references, saved host trust, or device-local routing selections. Import leaves existing profiles intact, skips duplicates, and renames a different profile if its name is already in use.
+In **Tools**, use **Export profiles** to create a JSON backup and **Import profiles** to add it back. Connection settings (names, SSH hostnames/usernames, SSH ports and jump configuration) are always included. Choose independently whether to include app routing (remembered mode, Include/Exclude package lists, checked profiles), Direct apps, and phone-local SOCKS settings (port and optional VPN SOCKS5 listener). Import has corresponding explicit choices, so a connection-only backup does not overwrite existing routing or silently enable Direct. Missing app packages stay in the saved lists for a later reinstall.
+
+Profile backups do **not** contain passwords, passphrases, private keys or file references, saved host trust, or generated local SOCKS5 credentials. Enabling an imported VPN SOCKS5 listener creates a fresh local credential for new profiles. Treat the JSON as private even without credentials: it can identify your servers and apps. Older version-1 JSON backups still import.
 
 In **Edit profile**, choose **Copy destination key into app** or **Copy jump host key into app**. Choose the private key in Android’s picker, then tap **Save**. The app preserves any encryption on the original key and additionally encrypts the stored copy with an app-specific key in Android KeyStore. It reads the stored copy without shared-storage permissions. For a profile created in an older build, **Copy existing key** migrates the previously selected file, if it is still accessible. Existing external references are otherwise unchanged.
 
