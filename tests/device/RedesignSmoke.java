@@ -20,6 +20,8 @@ public final class RedesignSmoke extends Instrumentation {
     @Override public void onStart() {
         Bundle result=new Bundle();
         try (ServerSocket listener=new ServerSocket(0,4,InetAddress.getByName("127.0.0.1"))) {
+            check(android.os.Build.HARDWARE.contains("ranchu") || android.os.Build.HARDWARE.contains("goldfish"),
+                "run only on a disposable Android emulator");
             Context app=getTargetContext();
             JSONArray profiles=new JSONArray();
             profiles.put(new JSONObject().put("name","Demo workspace").put("command",
