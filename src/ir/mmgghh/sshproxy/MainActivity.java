@@ -137,6 +137,8 @@ public final class MainActivity extends Activity {
         Button add=smallAction(topActions,"Add profile","Add profile");
         styleAction(add,true);
         add.setOnClickListener(v -> edit(-1));
+        Button help=smallAction(topActions,"Help","Open the connection and troubleshooting guide");
+        help.setOnClickListener(v -> HelpScreen.show(this));
         TextView heading = label(form,"Saved profiles");
         heading.setPadding(0,dp(22),0,dp(4));
         heading.setTextSize(22);
@@ -178,18 +180,30 @@ public final class MainActivity extends Activity {
     }
     private void showTools(View anchor) {
         PopupMenu tools = new PopupMenu(this,anchor);
-        tools.getMenu().add(0,1,0,"Diagnostics").setEnabled(TunnelService.trace.hasEvents());
-        tools.getMenu().add(0,2,1,"Export profiles");
-        tools.getMenu().add(0,3,2,"Import profiles");
+        tools.getMenu().add(0,4,0,"Check server");
+        tools.getMenu().add(0,1,1,"Diagnostics");
+        tools.getMenu().add(0,2,2,"Export profiles");
+        tools.getMenu().add(0,3,3,"Import profiles");
         tools.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: showDiagnostics(); return true;
                 case 2: chooseBackup(true); return true;
                 case 3: chooseBackup(false); return true;
+                case 4: chooseServerCheck(); return true;
                 default: return false;
             }
         });
         tools.show();
+    }
+
+    private void chooseServerCheck() {
+        if (profiles.isEmpty()) { toast("Add a profile first, or check a server from the profile editor."); return; }
+        final List<Saved> snapshot=new ArrayList<>(profiles);
+        String[] names=new String[snapshot.size()];
+        for (int i=0;i<names.length;i++) names[i]=snapshot.get(i).p.name;
+        new AlertDialog.Builder(this).setTitle("Check server")
+            .setItems(names,(dialog,index) -> ConnectionDiagnostics.show(this,snapshot.get(index).p))
+            .setNegativeButton("Cancel",null).show();
     }
 
     private int dp(int value) {
@@ -1178,6 +1192,9 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = column(); scroll.addView(form);
         String snapshot = TunnelService.trace.export();
+        label(form,TunnelService.trace.hasEvents()
+            ? "Review the most recent SSH connection stages. The log excludes credentials. Use Tools → Check server for a DNS and TCP reachability test."
+            : "No connection events yet. Try Tools → Check server before connecting, or start a connection to collect its SSH log.").setTextColor(TEXT_MUTED);
         TextView log = label(form,snapshot);
         log.setTextIsSelectable(true);
         log.setTypeface(android.graphics.Typeface.MONOSPACE);
