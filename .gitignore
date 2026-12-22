@@ -4,3 +4,6 @@
 *.keystore
 *.jks
 __pycache__/
+
+# Local owner signing materials (never committed)
+/.signing/
