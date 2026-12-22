@@ -13,7 +13,7 @@ if [[ -n ${ECJ_JAR:-} ]]; then
 else
     javac --release 8 -cp "$cp" -d "$tmp" "${sources[@]}"
 fi
-for test in GuidedProfileSmoke AppProfileRoutesSmoke RouteSmoke RoutePreferenceSmoke VaultBackupSmoke DnsTcpRelaySmoke SocksAuthSmoke RedactionSmoke ReachabilitySmoke; do
+for test in GuidedProfileSmoke AppProfileRoutesSmoke RouteSmoke RoutePreferenceSmoke ProfileBackupSmoke VaultBackupSmoke DnsTcpRelaySmoke SocksAuthSmoke RedactionSmoke ReachabilitySmoke; do
     java -cp "$cp" "ir.mmgghh.sshproxy.$test"
 done
 "${PYTHON:-python3}" tests/smoke.py "$cp"
