@@ -20,8 +20,20 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
           echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
-          sdk="${ANDROID_HOME:?Android SDK required}"
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
+          sdk="$RUNNER_TEMP/ssh-android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          tools_zip="$RUNNER_TEMP/android-commandline.zip"
+          curl --fail --location --retry 2 https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip -o "$tools_zip"
+          printf '%s  %s\n' 004febf4fc1c08a429c3a8bb9811ce5b48c69652 "$tools_zip" | sha1sum -c
+          unzip -q "$tools_zip" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$sdk/emulator:$PATH"
+          (set +o pipefail; yes | sdkmanager --sdk_root="$sdk" --licenses)
+          sdkmanager --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
+          for entry in "$sdk/cmdline-tools/latest/bin" "$sdk/platform-tools" "$sdk/emulator"; do echo "$entry" >> "$GITHUB_PATH"; done
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
           deps="$RUNNER_TEMP/ssh-deps"
           mkdir -p "$deps"
           base=https://repo.maven.apache.org/maven2
