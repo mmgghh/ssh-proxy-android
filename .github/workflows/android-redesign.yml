@@ -98,6 +98,7 @@ jobs:
           adb shell settings put global animator_duration_scale 0
           bash tests/device/run-redesign.sh | tee "$CAPTURE_DIR/redesign-smoke.log"
           bash tests/device/run-preferences.sh | tee "$CAPTURE_DIR/preferences.log"
+          bash tests/device/run-backup.sh | tee "$CAPTURE_DIR/backup.log"
       - name: Preserve diagnostic logs and actual screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
