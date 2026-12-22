@@ -391,7 +391,10 @@ public final class MainActivity extends Activity {
         if (!selectedProfiles.equals(stored)) saveProfileSelection();
     }
     private void saveProfileSelection() {
-        routes().edit().putStringSet(DASHBOARD_SELECTION,new HashSet<>(selectedProfiles)).apply();
+        // This is a small, explicit user choice. Complete the disk write before
+        // returning so immediately force-stopping the app cannot lose the choice.
+        if (!routes().edit().putStringSet(DASHBOARD_SELECTION,new HashSet<>(selectedProfiles)).commit())
+            toast("Could not save your selected profiles.");
     }
 
     private void redraw() {
