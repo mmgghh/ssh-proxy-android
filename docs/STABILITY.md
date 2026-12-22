@@ -4,7 +4,7 @@ The GitHub previews are for evaluation. This checklist covers what to verify bef
 
 ## Functionality and fail-closed routing
 
-- Run `tests/run-jvm.sh`, verify the signed APK with `tests/verify-apk.sh`, and run the disposable Android emulator VPN suite with a **working direct-network baseline**. The emulator test must prove covered apps cannot use the reachable direct endpoint during a real SSH interruption, and that exclusion and Disconnect restore direct traffic.
+- Run `tests/run-jvm.sh`, verify the signed APK with `tests/verify-apk.sh`, and run the disposable Android emulator VPN suite with a **working direct-network baseline**. The emulator test must prove covered apps cannot use the reachable direct endpoint during a real SSH interruption, that explicit Direct apps retain normal routing, that exclusions advance to the next matching profile (or block), and that Disconnect releases VPN routing.
 - Exercise the profile dashboard: first-time route choice, remembered routing, rename, a missing include-list app, canceled consent, migration from the preceding preview, and readable controls at a narrow width and enlarged font.
 - Verify notification denied/dismissed, home/screen off, reconnect after a Wi-Fi/cellular handoff, the system's VPN revocation, another VPN taking over, and explicit Stop. Screen-off operation is not a promise of restart after force-stop or reboot.
 - Use the minimum supported Android version (API 28) and a current Android device, including a representative Samsung phone, before calling the build stable. A simulator can validate routing behavior but cannot measure physical-phone battery savings.

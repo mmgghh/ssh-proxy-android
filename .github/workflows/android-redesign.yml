@@ -1,0 +1,108 @@
+name: Android redesign verification
+on:
+  push:
+    branches: [redesign-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out verification branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?Java 21 required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          sdk="$RUNNER_TEMP/ssh-android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          tools_zip="$RUNNER_TEMP/android-commandline.zip"
+          curl --fail --location --retry 2 https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip -o "$tools_zip"
+          printf '%s  %s\n' 004febf4fc1c08a429c3a8bb9811ce5b48c69652 "$tools_zip" | sha1sum -c
+          unzip -q "$tools_zip" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$sdk/emulator:$PATH"
+          (set +o pipefail; yes | sdkmanager --sdk_root="$sdk" --licenses)
+          sdkmanager --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
+          for entry in "$sdk/cmdline-tools/latest/bin" "$sdk/platform-tools" "$sdk/emulator"; do echo "$entry" >> "$GITHUB_PATH"; done
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          deps="$RUNNER_TEMP/ssh-deps"
+          mkdir -p "$deps"
+          base=https://repo.maven.apache.org/maven2
+          curl --fail --location --retry 2 "$base/org/eclipse/jdt/ecj/3.40.0/ecj-3.40.0.jar" -o "$deps/ecj.jar"
+          curl --fail --location --retry 2 "$base/com/github/mwiede/jsch/2.28.9/jsch-2.28.9.jar" -o "$deps/jsch.jar"
+          curl --fail --location --retry 2 "$base/org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar" -o "$deps/bcprov.jar"
+          curl --fail --location --retry 2 "$base/org/json/json/20250517/json-20250517.jar" -o "$deps/json.jar"
+          curl --fail --location --retry 2 https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar -o "$deps/hev.aar"
+          {
+            echo "ANDROID_JAR=$sdk/platforms/android-35/android.jar"
+            echo "BUILD_TOOLS=$sdk/build-tools/35.0.0"
+            echo "ECJ_JAR=$deps/ecj.jar"
+            echo "JSCH_JAR=$deps/jsch.jar"
+            echo "BCPROV_JAR=$deps/bcprov.jar"
+            echo "JSON_JAR=$deps/json.jar"
+            echo "HEV_AAR=$deps/hev.aar"
+          } >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/ssh-tests"
+          "$RUNNER_TEMP/ssh-tests/bin/pip" install paramiko
+          echo "PYTHON=$RUNNER_TEMP/ssh-tests/bin/python" >> "$GITHUB_ENV"
+      - name: Build and verify disposable test APK
+        run: |
+          bash build.sh
+          bash tests/verify-apk.sh "$PWD/build/ssh-proxy-android-preview.apk"
+          bash tests/run-jvm.sh
+          echo "APK_DEBUG_KEYSTORE=$PWD/build/debug.keystore" >> "$GITHUB_ENV"
+          echo "PREVIEW_APK=$PWD/build/ssh-proxy-android-preview.apk" >> "$GITHUB_ENV"
+      - name: Prepare hardware-accelerated disposable emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          echo no | avdmanager create avd --force --name SSHRedesign --package "system-images;android-34;default;x86_64"
+          config="$HOME/.android/avd/SSHRedesign.avd/config.ini"
+          sed -i '/^hw.lcd.height[[:space:]]*=/d;/^hw.lcd.width[[:space:]]*=/d;/^hw.lcd.density[[:space:]]*=/d' "$config"
+          printf '%s\n' hw.lcd.height=960 hw.lcd.width=432 hw.lcd.density=160 >> "$config"
+      - name: Run UI and preference checks on the emulator
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/captures"
+          export CAPTURE_DIR="$RUNNER_TEMP/captures" ANDROID_SERIAL=emulator-5554
+          "$ANDROID_HOME/emulator/emulator" -avd SSHRedesign -port 5554 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/captures/emulator.log" 2>&1 &
+          cleanup() {
+            for name in help_dashboard help_profile help_diagnostics; do
+              adb pull "/sdcard/Android/data/ir.mmgghh.sshproxy/files/$name.png" "$CAPTURE_DIR/$name.png" || true
+            done
+            adb logcat -d -t 2000 > "$CAPTURE_DIR/logcat.txt" || true
+            adb emu kill || true
+          }
+          trap cleanup EXIT
+          timeout 180 adb wait-for-device
+          for i in $(seq 1 90); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          bash tests/device/run-redesign.sh | tee "$CAPTURE_DIR/redesign-smoke.log"
+          bash tests/device/run-preferences.sh | tee "$CAPTURE_DIR/preferences.log"
+      - name: Preserve diagnostic logs and actual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-redesign-evidence
+          path: ${{ runner.temp }}/captures
+          if-no-files-found: warn
+          retention-days: 7

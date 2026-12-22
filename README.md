@@ -58,6 +58,12 @@ The app routes IPv4 and IPv6 TCP through the final SSH server, including when yo
 
 Apps covered by the VPN remain routed into it during automatic SSH retries; traffic does not fall back to the regular network during that time. Apps outside the VPN scope always use their normal connection. This is not Android Always-on lockdown: explicitly disconnecting, revoking Android permission, force-stopping the app, or a terminal failure can return the device to normal routing. The old SOCKS-only mode remains available and does not change Android routes.
 
+## Guided setup and connection diagnosis
+
+Tap **Add profile → Build a connection** for a guided form: username, host, SSH port, optional jump host and phone-local SOCKS5 port. The advanced SSH string remains editable. Authentication stays separate for the two hops.
+
+Open **Tools → Check server** (or the same button inside the profile editor) for a bounded DNS/TCP reachability check. For a jump profile, both addresses are checked directly using the app’s current network path, not through the jump host. The test does not log in or verify server identity. **Tools → Diagnostics** includes the redacted recent SSH log and suggestions. Tap **Help** for the [offline user guide](docs/USER-GUIDE.md).
+
 ## Profiles and private key copies
 
 In **Tools**, use **Export profiles** to create a JSON backup and **Import profiles** to add it back. The file contains profile names, SSH hostnames and usernames, jump configuration, and SOCKS ports. It does not contain passwords, passphrases, keys, file references, saved host trust, or device-local routing selections. Import leaves existing profiles intact, skips duplicates, and renames a different profile if its name is already in use.

@@ -15,6 +15,7 @@ import android.text.TextWatcher;
 import android.view.WindowManager;
 import android.widget.*;
 import android.view.View;
+import android.view.Gravity;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -24,15 +25,17 @@ import java.util.*;
 import org.json.*;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND=0xff101924, CARD=0xff192838, SECONDARY=0xff273b4d;
-    private static final int TEXT_MAIN=0xffeef5fa, TEXT_MUTED=0xffbbcad6, ACCENT=0xff70decb;
+    private static final int BACKGROUND=0xff14212c, CARD=0xff203241, SECONDARY=0xff304655;
+    private static final int TEXT_MAIN=0xffeff6fa, TEXT_MUTED=0xffbdcdd5, ACCENT=0xff8be1ce;
+    private static final int HERO=0xff102f39, RETRY=0xffffd09b, STROKE=0xff3f5362;
     private static final int TEXT = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
     private static final int PASSWORD = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<Saved> profiles = new ArrayList<>();
     private final List<Button> connects = new ArrayList<>();
     private LinearLayout list;
-    private TextView status, routeSummary, routingHelp;
+    private TextView status, routeSummary, routingHelp, stopHint;
+    private LinearLayout connectionDock;
     private Button stop, startSelected;
     private final Set<String> selectedProfiles = new HashSet<>();
     private final List<CheckBox> profileToggles = new ArrayList<>();
@@ -64,6 +67,9 @@ public final class MainActivity extends Activity {
             if (!TunnelService.sessionRoute.contentEquals(routeSummary.getText())) routeSummary.setText(TunnelService.sessionRoute);
             boolean vpnRetry = TunnelService.sessionVpn && TunnelService.status.contains("Retrying ");
             routingHelp.setVisibility(vpnRetry ? View.VISIBLE : View.GONE);
+            status.setTextColor(vpnRetry ? RETRY : TEXT_MAIN);
+            connectionDock.setVisibility(TunnelService.busy ? View.VISIBLE : View.GONE);
+            stopHint.setText(vpnRetry ? "VPN retry in progress" : "Current session");
             TunnelService.Approval a = TunnelService.approval;
             if (a != visibleApproval) {
                 if (trustDialog != null) { trustDialog.dismiss(); trustDialog = null; }
@@ -89,44 +95,57 @@ public final class MainActivity extends Activity {
         super.onCreate(b);
         vault = new AndroidKeyVault(this);
         localSocks = new LocalSocksSettings(this,vault);
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(BACKGROUND);
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = column();
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BACKGROUND);
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
-        scroll.addView(form); setContentView(scroll);
+        scroll.addView(form);
+        shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(shell);
+
         TextView title = label(form,"SSH Proxy");
-        title.setTextSize(29);
-        title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        title.setTextSize(34);
+        title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         title.setAccessibilityHeading(true);
+        label(form,"Route apps through your SSH servers.").setTextColor(TEXT_MUTED);
+
         LinearLayout dashboard=panel(form);
+        GradientDrawable connectionFill=rounded(HERO,20);
+        connectionFill.setStroke(dp(1),0xff3a6970);
+        dashboard.setBackground(connectionFill);
+        dashboard.setPadding(dp(18),dp(15),dp(18),dp(17));
         TextView stateHeading = label(dashboard,"Connection");
-        stateHeading.setTextColor(TEXT_MUTED);
+        stateHeading.setTextColor(ACCENT);
         stateHeading.setAccessibilityHeading(true);
         status = label(dashboard,TunnelService.status);
-        status.setTextSize(18);
-        status.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        status.setTextSize(25);
+        status.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         routeSummary = label(dashboard,TunnelService.sessionRoute);
         routeSummary.setTextColor(TEXT_MUTED);
         routingHelp = label(dashboard,"Apps covered by the VPN stay blocked during SSH retries.");
-        routingHelp.setTextColor(ACCENT);
+        routingHelp.setTextColor(RETRY);
+
         LinearLayout topActions=new LinearLayout(this);
-        dashboard.addView(topActions);
-        stop = smallAction(topActions,"Disconnect","Disconnect VPN or proxy");
-        stop.setOnClickListener(v -> startService(new Intent(this,TunnelService.class).setAction(TunnelService.STOP)));
+        form.addView(topActions);
         Button tools = smallAction(topActions,"Tools","Diagnostics and profile backups");
         tools.setOnClickListener(v -> showTools(tools));
-        TextView heading = label(form,"Saved profiles");
-        heading.setTextSize(19);
-        heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        heading.setAccessibilityHeading(true);
-        Button add=button(form,"Add profile");
+        Button add=smallAction(topActions,"Add profile","Add profile");
         styleAction(add,true);
         add.setOnClickListener(v -> edit(-1));
+        Button help=smallAction(topActions,"Help","Open the connection and troubleshooting guide");
+        help.setOnClickListener(v -> HelpScreen.show(this));
+        TextView heading = label(form,"Saved profiles");
+        heading.setPadding(0,dp(22),0,dp(4));
+        heading.setTextSize(22);
+        heading.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        heading.setAccessibilityHeading(true);
         if (Build.VERSION.SDK_INT>=29)
-            label(form,"Select profiles and start them together. For each app, the topmost matching profile wins.");
+            label(form,"Select profiles and start them together. For each app, the topmost matching profile wins.").setTextColor(TEXT_MUTED);
         startSelected=button(form,"Start selected profiles");
         styleAction(startSelected,false);
         startSelected.setEnabled(false);
@@ -135,11 +154,25 @@ public final class MainActivity extends Activity {
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         form.addView(list);
-        label(form, "In VPN mode, only Direct apps use the normal connection. Traffic without a matching SSH profile is blocked. Other UDP is blocked; DNS is carried through SSH. SOCKS5 mode leaves Android’s routing unchanged.");
-        button(form, "Author: MG on GitHub").setOnClickListener(v -> {
+        label(form, "In VPN mode, only Direct apps use the normal connection. Traffic without a matching SSH profile is blocked. Other UDP is blocked; DNS is carried through SSH. SOCKS5 mode leaves Android’s routing unchanged.").setTextColor(TEXT_MUTED);
+        Button author=button(form, "Author: MG on GitHub");
+        styleAction(author,false);
+        author.setOnClickListener(v -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mmgghh"))); }
             catch (ActivityNotFoundException e) { toast("No browser is available to open the author profile."); }
         });
+
+        connectionDock = new LinearLayout(this);
+        connectionDock.setGravity(Gravity.CENTER_VERTICAL);
+        connectionDock.setPadding(dp(16),dp(6),dp(16),dp(8));
+        connectionDock.setBackgroundColor(HERO);
+        stopHint = label(connectionDock,"Current session");
+        stopHint.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        stopHint.setTextColor(TEXT_MUTED);
+        stop = smallAction(connectionDock,"Disconnect","Disconnect VPN or proxy");
+        styleAction(stop,true);
+        stop.setOnClickListener(v -> startService(new Intent(this,TunnelService.class).setAction(TunnelService.STOP)));
+        shell.addView(connectionDock,new LinearLayout.LayoutParams(-1,-2));
         readProfiles();
         restoreProfileSelection();
         restoreConsent(b);
@@ -147,18 +180,30 @@ public final class MainActivity extends Activity {
     }
     private void showTools(View anchor) {
         PopupMenu tools = new PopupMenu(this,anchor);
-        tools.getMenu().add(0,1,0,"Diagnostics").setEnabled(TunnelService.trace.hasEvents());
-        tools.getMenu().add(0,2,1,"Export profiles");
-        tools.getMenu().add(0,3,2,"Import profiles");
+        tools.getMenu().add(0,4,0,"Check server");
+        tools.getMenu().add(0,1,1,"Diagnostics");
+        tools.getMenu().add(0,2,2,"Export profiles");
+        tools.getMenu().add(0,3,3,"Import profiles");
         tools.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: showDiagnostics(); return true;
                 case 2: chooseBackup(true); return true;
                 case 3: chooseBackup(false); return true;
+                case 4: chooseServerCheck(); return true;
                 default: return false;
             }
         });
         tools.show();
+    }
+
+    private void chooseServerCheck() {
+        if (profiles.isEmpty()) { toast("Add a profile first, or check a server from the profile editor."); return; }
+        final List<Saved> snapshot=new ArrayList<>(profiles);
+        String[] names=new String[snapshot.size()];
+        for (int i=0;i<names.length;i++) names[i]=snapshot.get(i).p.name;
+        new AlertDialog.Builder(this).setTitle("Check server")
+            .setItems(names,(dialog,index) -> ConnectionDiagnostics.show(this,snapshot.get(index).p))
+            .setNegativeButton("Cancel",null).show();
     }
 
     private int dp(int value) {
@@ -182,7 +227,9 @@ public final class MainActivity extends Activity {
         LinearLayout card=new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(13),dp(10),dp(13),dp(10));
-        card.setBackground(rounded(CARD,14));
+        GradientDrawable boundary=rounded(CARD,12);
+        boundary.setStroke(dp(1),STROKE);
+        card.setBackground(boundary);
         LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,-2);
         size.setMargins(0,dp(7),0,dp(9));
         parent.addView(card,size);
@@ -190,9 +237,9 @@ public final class MainActivity extends Activity {
     }
     private void styleAction(Button button,boolean primary) {
         StateListDrawable fill=new StateListDrawable();
-        fill.addState(new int[]{-android.R.attr.state_enabled},rounded(0xff263746,10));
-        fill.addState(new int[]{},rounded(primary ? ACCENT : SECONDARY,10));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3371a6ad),fill,rounded(0xffffffff,10)));
+        fill.addState(new int[]{-android.R.attr.state_enabled},rounded(0xff243644,9));
+        fill.addState(new int[]{},rounded(primary ? ACCENT : SECONDARY,9));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3371a6ad),fill,rounded(0xffffffff,9)));
         button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
             new int[]{0xffa4b2be,primary ? 0xff10292a : TEXT_MAIN}));
         button.setPadding(dp(10),dp(9),dp(10),dp(9));
@@ -344,7 +391,10 @@ public final class MainActivity extends Activity {
         if (!selectedProfiles.equals(stored)) saveProfileSelection();
     }
     private void saveProfileSelection() {
-        routes().edit().putStringSet(DASHBOARD_SELECTION,new HashSet<>(selectedProfiles)).apply();
+        // This is a small, explicit user choice. Complete the disk write before
+        // returning so immediately force-stopping the app cannot lose the choice.
+        if (!routes().edit().putStringSet(DASHBOARD_SELECTION,new HashSet<>(selectedProfiles)).commit())
+            toast("Could not save your selected profiles.");
     }
 
     private void redraw() {
@@ -355,13 +405,19 @@ public final class MainActivity extends Activity {
         LinearLayout direct=panel(list);
         TextView directTitle=label(direct,"Direct");
         directTitle.setAccessibilityHeading(true);
-        directTitle.setTextSize(18);
+        directTitle.setTextSize(19);
+        directTitle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        GradientDrawable directBackground=rounded(BACKGROUND,12);
+        directBackground.setStroke(dp(1),STROKE);
+        direct.setBackground(directBackground);
         label(direct,"Highest priority. Selected apps bypass every SSH profile.").setTextColor(TEXT_MUTED);
         CheckBox useDirect=new CheckBox(this);
         int directCount=directChoices().size();
         useDirect.setText("Use Direct for " + directCount + (directCount==1 ? " app" : " apps"));
         useDirect.setChecked(routes().getBoolean(DIRECT_ENABLED,false));
         useDirect.setOnCheckedChangeListener((box,checked) -> routes().edit().putBoolean(DIRECT_ENABLED,checked).apply());
+        useDirect.setMinHeight(dp(48));
+        useDirect.setButtonTintList(dashboardCheckColors());
         direct.addView(useDirect);
         profileToggles.add(useDirect);
         Button directApps=button(direct,"Choose Direct apps");
@@ -378,7 +434,12 @@ public final class MainActivity extends Activity {
             title.setTextSize(18);
             title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
             title.setAccessibilityHeading(true);
-            label(card,s.p.target.display() + (s.p.jump == null ? "" : " via " + s.p.jump.display())).setTextColor(TEXT_MUTED);
+            TextView target=label(card,s.p.target.display());
+            target.setTypeface(Typeface.MONOSPACE);
+            target.setTextColor(TEXT_MUTED);
+            if (s.p.jump != null) label(card,"Via " + s.p.jump.display()).setTextColor(TEXT_MUTED);
+            if (Build.VERSION.SDK_INT>=29 && profiles.size()>1)
+                label(card,"Priority " + (i+1) + " of " + profiles.size()).setTextColor(ACCENT);
             int mode=rememberedMode(s);
             label(card,RoutePreference.describe(mode,chosenApps(s,mode).size(),s.p.localPort)).setTextColor(TEXT_MUTED);
             if (localSocks.enabled(s.id)) {
@@ -391,6 +452,8 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT>=29) {
                 CheckBox select=new CheckBox(this);
                 select.setText("Select " + s.p.name);
+                select.setMinHeight(dp(48));
+                select.setButtonTintList(dashboardCheckColors());
                 select.setChecked(selectedProfiles.contains(s.id));
                 select.setOnCheckedChangeListener((box,checked) -> {
                     if (checked && selectedProfiles.size()>=MultiVpnBridge.MAX_PROFILES) {
@@ -441,6 +504,12 @@ public final class MainActivity extends Activity {
         Collections.swap(profiles,from,to);
         if (!saveProfiles()) Collections.swap(profiles,from,to);
         redraw();
+    }
+
+    private ColorStateList dashboardCheckColors() {
+        return new ColorStateList(new int[][]{
+            new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}
+        },new int[]{0xffa4b2be,ACCENT,TEXT_MUTED});
     }
 
     private Button smallAction(LinearLayout row,String text,String contract) {
@@ -558,7 +627,29 @@ public final class MainActivity extends Activity {
                 ui.post(() -> toast("Could not export profiles."));
                 return;
             }
-            ui.post(() -> toast("Profiles exported. No keys, passwords, or trust records included."));
+            String filename = BACKUP_NAME;
+            try (android.database.Cursor cursor = getContentResolver().query(destination,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0))
+                    filename=cursor.getString(0);
+            } catch (Exception ignored) { /* A provider need not expose a display name. */ }
+            final String savedName=filename;
+            ui.post(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                new AlertDialog.Builder(this).setTitle("Profiles exported")
+                    .setMessage(snapshot.size()+" profile(s) saved in "+savedName+
+                        ". Find it in the location you chose in Android’s file picker. "+
+                        "Keys, passwords, app routing selections and saved server trust are not included.")
+                    .setNegativeButton("Done",null)
+                    .setPositiveButton("Open backup",(dialog,which) -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(destination,"application/json")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                        } catch (ActivityNotFoundException | SecurityException ex) {
+                            toast("Open "+savedName+" in your file manager.");
+                        }
+                    }).show();
+            });
         },"ssh-profile-export").start();
     }
     private void importProfiles(Uri source) {
@@ -590,10 +681,21 @@ public final class MainActivity extends Activity {
         LinearLayout form = column();
         ScrollView scroll = new ScrollView(this); scroll.addView(form);
         EditText name = field(form,"Profile name",old == null ? "" : old.p.name,TEXT);
+        Button guided=button(form,"Build a connection");
+        styleAction(guided,true);
+        label(form,"Enter server details step by step, or edit the SSH command below.").setTextColor(TEXT_MUTED);
         EditText cmd = field(form,"SSH connection",old == null ? "" : old.p.command,TEXT);
         cmd.setHint("ssh -J user@jump user@server");
-        label(form,"Direct: user@server. Jump: ssh -J user@jump:2222 user@server. Optional: -p for SSH port, -D for SOCKS port. Use real hostnames or IPs, not desktop aliases.");
+        label(form,"Advanced: user@server, -J for one jump host, -p for SSH port, -D for local SOCKS5. Desktop SSH aliases and -L/-R forwarding are not supported.").setTextColor(TEXT_MUTED);
         EditText port = field(form,"Local SOCKS port",old == null ? "1080" : String.valueOf(old.p.localPort),InputType.TYPE_CLASS_NUMBER);
+        guided.setOnClickListener(v -> GuidedProfileEditor.show(this,cmd.getText().toString(),port.getText().toString(),
+            (command,localPort) -> { cmd.setText(command); port.setText(localPort); }));
+        Button checkServer=button(form,"Check server");
+        styleAction(checkServer,false);
+        checkServer.setOnClickListener(v -> {
+            try { ConnectionDiagnostics.show(this,Profile.parse("Server check",cmd.getText().toString(),port.getText().toString())); }
+            catch (IllegalArgumentException ex) { toast(ex.getMessage()); }
+        });
         AuthEditor dest = new AuthEditor(form,"destination",old == null ? "" : old.destKey,old != null && old.destPassphrase);
         AuthEditor jump = new AuthEditor(form,"jump host",old == null ? "" : old.jumpKey,old != null && old.jumpPassphrase);
         if (old != null) {
@@ -1093,6 +1195,17 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = column(); scroll.addView(form);
         String snapshot = TunnelService.trace.export();
+        label(form,TunnelService.trace.hasEvents()
+            ? "Review the most recent SSH connection stages. The log excludes credentials. Use Tools → Check server for a DNS and TCP reachability test."
+            : "No connection events yet. Try Tools → Check server before connecting, or start a connection to collect its SSH log.").setTextColor(TEXT_MUTED);
+        if (snapshot.contains("Host verification rejected or timed out"))
+            label(form,"Host verification: compare the displayed fingerprint with your trusted server information. Do not approve a changed key without checking it.").setTextColor(ACCENT);
+        if (snapshot.contains("Login was not accepted") || snapshot.contains("Private-key unlock failed"))
+            label(form,"Authentication: check the SSH username, authentication method, and key or password for the failing hop. A reachable port does not mean login will succeed.").setTextColor(ACCENT);
+        if (snapshot.contains("SSH connection did not complete") || snapshot.contains("negotiation failed"))
+            label(form,"Connection: check the network, endpoint and SSH port. A jump profile also requires the destination to be reachable from the jump server.").setTextColor(ACCENT);
+        if (snapshot.contains("Could not bind optional phone-local SOCKS5 port"))
+            label(form,"Local SOCKS5: choose a different local port if another profile or process already uses it.").setTextColor(ACCENT);
         TextView log = label(form,snapshot);
         log.setTextIsSelectable(true);
         log.setTypeface(android.graphics.Typeface.MONOSPACE);
