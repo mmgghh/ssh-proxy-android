@@ -558,7 +558,29 @@ public final class MainActivity extends Activity {
                 ui.post(() -> toast("Could not export profiles."));
                 return;
             }
-            ui.post(() -> toast("Profiles exported. No keys, passwords, or trust records included."));
+            String filename = BACKUP_NAME;
+            try (android.database.Cursor cursor = getContentResolver().query(destination,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0))
+                    filename=cursor.getString(0);
+            } catch (Exception ignored) { /* A provider need not expose a display name. */ }
+            final String savedName=filename;
+            ui.post(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                new AlertDialog.Builder(this).setTitle("Profiles exported")
+                    .setMessage(snapshot.size()+" profile(s) saved in "+savedName+
+                        ". Find it in the location you chose in Android’s file picker. "+
+                        "Keys, passwords, app routing selections and saved server trust are not included.")
+                    .setNegativeButton("Done",null)
+                    .setPositiveButton("Open backup",(dialog,which) -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(destination,"application/json")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                        } catch (ActivityNotFoundException | SecurityException ex) {
+                            toast("Open "+savedName+" in your file manager.");
+                        }
+                    }).show();
+            });
         },"ssh-profile-export").start();
     }
     private void importProfiles(Uri source) {
