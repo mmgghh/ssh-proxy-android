@@ -39,7 +39,7 @@ For an authenticated loopback listener alongside VPN mode, enable the optional *
 
 ## Diagnose a problem
 
-Before connecting, use **Check server** to test DNS and TCP reachability to the first SSH hop. This does not verify its host key, log in, or check forwarding to the destination through a jump host.
+Before connecting, use **Check server** to test DNS and TCP reachability to the configured endpoint(s) directly. This does not verify its host key, log in, or check forwarding to the destination through a jump host.
 
 In **Tools → Diagnostics**, inspect the latest attempt and check which hop failed. **Copy log** is for sharing a diagnostic trace, not for recovering credentials. Logs can show progress through SSH negotiation, key verification, and authentication, but cannot always tell you why the server rejected login. Review the log before sharing it; do not share passwords, private keys or passphrases.
 
