@@ -45,7 +45,7 @@ public final class RedesignSmoke extends Instrumentation {
             check(editor.isShowing(),"guided apply closed the profile editor");
             runOnMainSync(() -> {
                 View root=editor.getWindow().getDecorView();
-                check(find(root,EditText.class,"ssh -J demo@jump.example.com:2222 demo@server.example.com:22",false)!=null,"raw command was not preserved");
+                check(find(root,EditText.class,"ssh -J demo@jump.example.com:2222 demo@server.example.com",false)!=null,"raw command was not preserved");
                 editor.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
             });
             idle();

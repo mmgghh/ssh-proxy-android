@@ -68,7 +68,7 @@ final class HelpScreen {
 
         paragraph(body,"Set up a profile, choose which apps use SSH, and find out why a connection stopped.",17,muted);
         LinearLayout setup = section(body,"1. Set up a profile");
-        paragraph(setup,"Name the profile and enter the SSH destination. Use actual hostnames or IP addresses, not aliases from a desktop SSH config.",16,ink);
+        paragraph(setup,"Choose Add profile, name it, then tap Build a connection to enter the server details; the SSH command is also editable. Use actual hostnames or IP addresses, not aliases from a desktop SSH config.",16,ink);
         code(setup,"user@server.example.com");
         paragraph(setup,"If the destination is reached through a jump server, sign in to each hop with its own password or private key.",16,ink);
         code(setup,"ssh -J user@jump.example.com:2222 -p 50500 user@server.example.com");
@@ -85,7 +85,7 @@ final class HelpScreen {
         paragraph(trust,"Compare each new SHA256 fingerprint in the app with a trusted source, such as the server console or your administrator. The jump and destination are checked separately. Do not approve a changed fingerprint until you have verified the rotation. Forget the saved host keys only after that check.",16,ink);
 
         LinearLayout diagnosis = section(body,"4. Diagnose a connection");
-        paragraph(diagnosis,"Before connecting, use Check server to test DNS and TCP reachability to the configured endpoint(s) directly. A successful check does not verify its host key, log in, or test forwarding to the destination through a jump server.",16,ink);
+        paragraph(diagnosis,"Before connecting, use Check server to test DNS and TCP reachability to the configured endpoint(s) directly. With a jump host, both addresses are tested directly from this device. A failing destination check can still work through the jump host. A successful check does not verify the host key, log in, or test forwarding.",16,ink);
         paragraph(diagnosis,"Open Tools → Diagnostics after attempting a connection. See whether the jump or destination failed and whether the app reached host verification or login. If SSH connects but VPN browsing fails, check whether the SSH destination allows TCP forwarding and can reach the network and DNS resolvers you need.",16,ink);
         paragraph(diagnosis,"Diagnostic logs describe this client’s stages; they do not prove why the server rejected login or whether a particular app’s UDP traffic could work. Review the log before sharing it. Never send private keys, passwords, or passphrases.",16,ink);
         figure(diagnosis,"help_diagnostics","Example server check: DNS and TCP reachability are not authentication.");
