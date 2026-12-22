@@ -233,7 +233,30 @@ public final class BackupDeviceSmoke extends Instrumentation {
     private void click(String name) throws Exception {
         awaitText(name,false);
         AccessibilityNodeInfo n=node(name,false);
-        if(n!=null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;
+        // PopupMenu exposes the title as a non-clickable child of its clickable row.
+        for (AccessibilityNodeInfo candidate=n; candidate!=null; candidate=candidate.getParent()) {
+            if (candidate.isEnabled() && candidate.isClickable()
+                && candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        }
+        // Some framework popup rows do not expose ACTION_CLICK. Tap the actual
+        // visible label bounds, exactly as a user would; subsequent assertions
+        // still require the dialog and its settings to appear.
+        if (n!=null && n.isVisibleToUser() && n.isEnabled()) {
+            android.graphics.Rect rect=new android.graphics.Rect();
+            n.getBoundsInScreen(rect);
+            if (!rect.isEmpty()) {
+                long now=SystemClock.uptimeMillis();
+                android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,
+                    android.view.MotionEvent.ACTION_DOWN,rect.centerX(),rect.centerY(),0);
+                android.view.MotionEvent up=android.view.MotionEvent.obtain(now,now+1,
+                    android.view.MotionEvent.ACTION_UP,rect.centerX(),rect.centerY(),0);
+                down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                try {
+                    if (ui.injectInputEvent(down,true) && ui.injectInputEvent(up,true)) return;
+                } finally { down.recycle(); up.recycle(); }
+            }
+        }
         throw new AssertionError("not clickable: "+name);
     }
     private void awaitText(String name,boolean desc) throws Exception {
