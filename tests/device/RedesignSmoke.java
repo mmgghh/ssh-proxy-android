@@ -67,6 +67,7 @@ public final class RedesignSmoke extends Instrumentation {
             click("Run checks");
             for(int i=0;i<30 && !visible("TCP: port is reachable.");i++) Thread.sleep(500);
             check(visible("TCP: port is reachable."),"local TCP reachability not reported");
+            idle();
             capture(app,"help_diagnostics");
             click("Close");
             idle();

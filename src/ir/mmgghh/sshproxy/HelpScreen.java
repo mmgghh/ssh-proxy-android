@@ -79,7 +79,7 @@ final class HelpScreen {
         paragraph(routing,"In VPN mode, Direct apps use the normal connection, even if they match a profile. For other apps, the first active profile that matches in the displayed order wins. If no profile matches, the app’s traffic is blocked while this VPN is running.",16,ink);
         paragraph(routing,"All apps matches everything not set to Direct. Only selected apps matches your Include list. Exclude selected apps skips those apps for that profile only; a later profile can still match them. Check the profiles you want and start them together on Android 10 or later.",16,ink);
         paragraph(routing,"During an SSH retry, apps assigned to that profile do not switch to another profile or the normal connection. This is not Android Always-on lockdown. Disconnecting, stopping the app, or losing VPN permission may restore normal routing.",16,ink);
-        figure(routing,"help_dashboard","Example dashboard showing Direct priority and the order of SSH profiles.");
+        figure(routing,"help_dashboard","Example dashboard with Direct first and the first SSH profile marked Priority 1 of 2.");
 
         LinearLayout trust = section(body,"3. Verify both SSH hosts");
         paragraph(trust,"Compare each new SHA256 fingerprint in the app with a trusted source, such as the server console or your administrator. The jump and destination are checked separately. Do not approve a changed fingerprint until you have verified the rotation. Forget the saved host keys only after that check.",16,ink);
@@ -88,7 +88,7 @@ final class HelpScreen {
         paragraph(diagnosis,"Before connecting, use Check server to test DNS and TCP reachability to the configured endpoint(s) directly. With a jump host, both addresses are tested directly from this device. A failing destination check can still work through the jump host. A successful check does not verify the host key, log in, or test forwarding.",16,ink);
         paragraph(diagnosis,"Open Tools → Diagnostics after attempting a connection. See whether the jump or destination failed and whether the app reached host verification or login. If SSH connects but VPN browsing fails, check whether the SSH destination allows TCP forwarding and can reach the network and DNS resolvers you need.",16,ink);
         paragraph(diagnosis,"Diagnostic logs describe this client’s stages; they do not prove why the server rejected login or whether a particular app’s UDP traffic could work. Review the log before sharing it. Never send private keys, passwords, or passphrases.",16,ink);
-        figure(diagnosis,"help_diagnostics","Example server check: DNS and TCP reachability are not authentication.");
+        figure(diagnosis,"help_diagnostics","Example server check in progress. DNS and TCP checks do not sign in to the server.");
 
         LinearLayout socks = section(body,"SOCKS5 and DNS");
         paragraph(socks,"VPN carries TCP and ordinary DNS, not general UDP. Local SOCKS5 only does not change Android routes. The optional VPN SOCKS5 listener binds to 127.0.0.1 and requires the profile’s generated login. It needs a unique local port per simultaneously active profile and is not exposed on the LAN.",16,ink);
