@@ -612,10 +612,21 @@ public final class MainActivity extends Activity {
         LinearLayout form = column();
         ScrollView scroll = new ScrollView(this); scroll.addView(form);
         EditText name = field(form,"Profile name",old == null ? "" : old.p.name,TEXT);
+        Button guided=button(form,"Build a connection");
+        styleAction(guided,true);
+        label(form,"Enter server details step by step, or edit the SSH command below.").setTextColor(TEXT_MUTED);
         EditText cmd = field(form,"SSH connection",old == null ? "" : old.p.command,TEXT);
         cmd.setHint("ssh -J user@jump user@server");
-        label(form,"Direct: user@server. Jump: ssh -J user@jump:2222 user@server. Optional: -p for SSH port, -D for SOCKS port. Use real hostnames or IPs, not desktop aliases.");
+        label(form,"Advanced: user@server, -J for one jump host, -p for SSH port, -D for local SOCKS5. Desktop SSH aliases and -L/-R forwarding are not supported.").setTextColor(TEXT_MUTED);
         EditText port = field(form,"Local SOCKS port",old == null ? "1080" : String.valueOf(old.p.localPort),InputType.TYPE_CLASS_NUMBER);
+        guided.setOnClickListener(v -> GuidedProfileEditor.show(this,cmd.getText().toString(),port.getText().toString(),
+            (command,localPort) -> { cmd.setText(command); port.setText(localPort); }));
+        Button checkServer=button(form,"Check server");
+        styleAction(checkServer,false);
+        checkServer.setOnClickListener(v -> {
+            try { ConnectionDiagnostics.show(this,Profile.parse("Server check",cmd.getText().toString(),port.getText().toString())); }
+            catch (IllegalArgumentException ex) { toast(ex.getMessage()); }
+        });
         AuthEditor dest = new AuthEditor(form,"destination",old == null ? "" : old.destKey,old != null && old.destPassphrase);
         AuthEditor jump = new AuthEditor(form,"jump host",old == null ? "" : old.jumpKey,old != null && old.jumpPassphrase);
         if (old != null) {
