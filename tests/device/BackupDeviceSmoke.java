@@ -82,6 +82,13 @@ public final class BackupDeviceSmoke extends Instrumentation {
         check(!encoded.contains(originalCredential) && !encoded.contains(originalReference),"local credential leaked to JSON");
         check(encoded.contains(MISSING) && encoded.contains(RELAY),"optional app selections were not exported");
         check(!read(basic).contains(MISSING) && !read(basic).contains(RELAY),"default export leaked optional app preferences");
+        JSONObject basicJson=new JSONObject(read(basic)), richJson=new JSONObject(encoded);
+        JSONObject basicFirst=basicJson.getJSONArray("profiles").getJSONObject(0);
+        JSONObject richFirst=richJson.getJSONArray("profiles").getJSONObject(0);
+        check(basicJson.getInt("version")==2 && !basicJson.has("direct"),"connection-only backup contained Direct");
+        check(!basicFirst.has("localPort") && !basicFirst.has("vpnLocalSocks") && !basicFirst.has("routing"),
+            "connection-only backup contained optional routing or SOCKS5 configuration");
+        check(richFirst.getInt("localPort")==1085 && richFirst.getBoolean("vpnLocalSocks"),"optional local port/config was absent");
 
         // One different connection with the same name, one exact connection match.
         onMain(screen::finish);
