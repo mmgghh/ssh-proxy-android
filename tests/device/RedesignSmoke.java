@@ -29,9 +29,16 @@ public final class RedesignSmoke extends Instrumentation {
             profiles.put(new JSONObject().put("name","Local test").put("command",
                 "test@127.0.0.1:"+listener.getLocalPort()).put("local","1081"));
             check(app.getSharedPreferences("MainActivity",0).edit().putString("profiles",profiles.toString()).commit(),"could not seed test settings");
-            app.getSharedPreferences("vpn-scope",0).edit().clear().commit();
+            app.getSharedPreferences("vpn-scope",0).edit().clear().putBoolean("direct-enabled",true)
+                .putStringSet("direct-apps",java.util.Collections.singleton("com.android.settings")).commit();
             automation=getUiAutomation();
             Activity screen=startActivitySync(new Intent(Intent.ACTION_MAIN).setClassName(PKG,PKG+".MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            idle();
+            runOnMainSync(() -> {
+                View root=screen.getWindow().getDecorView();
+                find(root,CheckBox.class,"Select Demo workspace",false).performClick();
+                find(root,CheckBox.class,"Select Local test",false).performClick();
+            });
             idle();
             capture(app,"help_dashboard");
             runOnMainSync(() -> find(screen.getWindow().getDecorView(),Button.class,"Edit Demo workspace",true).performClick());
