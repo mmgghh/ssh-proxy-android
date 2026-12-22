@@ -41,7 +41,7 @@ final class ConnectionDiagnostics {
         if(profile.jump!=null) {
             jumpStatus=endpoint(body,"Jump host",profile.jump);
             targetStatus=endpoint(body,"Destination · direct check",profile.target);
-            body.addView(text("The destination is checked directly from this device, not through the jump host. It may still be reachable through the jump host even if this check fails.",14,MUTED));
+            body.addView(text("Both endpoints are checked directly from this device. The destination check does not use the jump host, so the destination may still be reachable through it even if this check fails.",14,MUTED));
         } else {
             targetStatus=endpoint(body,"Destination",profile.target);
         }
@@ -58,7 +58,7 @@ final class ConnectionDiagnostics {
             @Override public void onViewDetachedFromWindow(View view) { cancel.cancel(); }
         });
 
-        dialog=new AlertDialog.Builder(activity)
+        dialog=new AlertDialog.Builder(activity,android.R.style.Theme_Material_Light_Dialog_Alert)
             .setTitle("Check connection")
             .setView(scroll)
             .setNegativeButton("Close",(d,w) -> cancel.cancel())
@@ -67,8 +67,11 @@ final class ConnectionDiagnostics {
         dialog.setOnDismissListener(d -> cancel.cancel());
         dialog.setOnShowListener(d -> {
             Button run=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            Button close=dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
             run.setTextColor(TEAL);
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(TEAL);
+            run.setMinHeight(dp(48));
+            close.setTextColor(TEAL);
+            close.setMinHeight(dp(48));
             run.setOnClickListener(v -> start());
         });
         dialog.show();
