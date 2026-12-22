@@ -85,9 +85,10 @@ final class HelpScreen {
         paragraph(trust,"Compare each new SHA256 fingerprint in the app with a trusted source, such as the server console or your administrator. The jump and destination are checked separately. Do not approve a changed fingerprint until you have verified the rotation. Forget the saved host keys only after that check.",16,ink);
 
         LinearLayout diagnosis = section(body,"4. Diagnose a connection");
+        paragraph(diagnosis,"Before connecting, use Check server to test DNS and TCP reachability to the first SSH hop. A successful check does not verify its host key, log in, or test forwarding to the destination through a jump server.",16,ink);
         paragraph(diagnosis,"Open Tools → Diagnostics after attempting a connection. See whether the jump or destination failed and whether the app reached host verification or login. If SSH connects but VPN browsing fails, check whether the SSH destination allows TCP forwarding and can reach the network and DNS resolvers you need.",16,ink);
         paragraph(diagnosis,"Diagnostic logs describe this client’s stages; they do not prove why the server rejected login or whether a particular app’s UDP traffic could work. Review the log before sharing it. Never send private keys, passwords, or passphrases.",16,ink);
-        figure(diagnosis,"help_diagnostics","Example log showing separate jump and destination connection stages.");
+        figure(diagnosis,"help_diagnostics","Example server check: DNS and TCP reachability are not authentication.");
 
         LinearLayout socks = section(body,"SOCKS5 and DNS");
         paragraph(socks,"VPN carries TCP and ordinary DNS, not general UDP. Local SOCKS5 only does not change Android routes. The optional VPN SOCKS5 listener binds to 127.0.0.1 and requires the profile’s generated login. It needs a unique local port per simultaneously active profile and is not exposed on the LAN.",16,ink);
