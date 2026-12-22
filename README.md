@@ -10,7 +10,7 @@ Maintained by [MG](https://github.com/mmgghh).
 
 - Route all apps, only selected apps, or all apps except those you select.
 - Connect directly or through one SSH jump host. Included apps stay blocked while SSH reconnects.
-- Save multiple profiles, export connection settings, and store encrypted private-key copies on the device.
+- Save multiple profiles, export connection settings and optional app routing, and store encrypted private-key copies on the device.
 - VPN mode carries TCP and ordinary DNS, not general UDP. It is not Android Always-on lockdown.
 
 ### Ordered profiles
@@ -27,7 +27,7 @@ An excluded app can explicitly use this proxy for TCP connections. Its other con
 
 ## Install
 
-Download the signed preview APK and checksum from [GitHub Releases](https://github.com/mmgghh/ssh-proxy-android/releases), or build it using the steps below. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
+Download the signed preview APK and checksum from [GitHub Releases](https://github.com/mmgghh/ssh-proxy-android/releases), or build it using the steps below. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Starting with 0.7.0, releases use the owner-controlled signing key; older previews with a different signature require a backed-up fresh installation. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
 
 For update notifications from the official GitHub APKs, add this repository URL to [Obtainium](https://obtainium.imranr.dev/) and enable **Include prereleases**. See [distribution status](docs/DISTRIBUTION.md) for store listings and signing compatibility.
 
@@ -93,6 +93,6 @@ The VPN packet bridge uses hev-socks5-tunnel 2.21.0 ([source and build](https://
 Run `tests/run-jvm.sh` with `JSCH_JAR`, `BCPROV_JAR`, and `JSON_JAR` pointing to the dependencies pinned in `tests/jvm-deps.sha256`. Use a JDK, Python with Paramiko, curl, and OpenSSH’s `ssh-keygen`. The suite covers profile parsing, key storage, DNS framing, local SOCKS authentication, host trust, jump forwarding, and reconnect.
 
 Run `tests/verify-apk.sh <apk> [expected-certificate-sha256]` with `readelf` (binutils) installed to verify the APK signature, 16 KiB ZIP and ELF alignment, launcher resources, native ABIs, and absence of debug mode. Test the Android service on a **disposable emulator**, not a phone with an active VPN: the instrumentation harness changes the emulator’s network settings. Verify the three routing modes, TCP/DNS, blocked UDP, a real SSH interruption, reconnect without direct fallback, and Disconnect. Run the test with `ANDROID_SERIAL=emulator-5554 tests/device/run-vpn.sh <apk>` using the same preview keystore and build-tools environment.
-For the preference UI check, use `tests/device/run-preferences.sh` with the disposable emulator, locally signed APK, and matching local test keystore. The harness replaces that emulator app instance’s saved test profiles.
+For the preference and backup UI checks, use `tests/device/run-preferences.sh` and `tests/device/run-backup.sh` with the disposable emulator, locally signed APK, and matching local test keystore. These harnesses replace that emulator app instance’s saved test profiles.
 
 [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Stable release checklist](docs/STABILITY.md)

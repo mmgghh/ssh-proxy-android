@@ -11,8 +11,8 @@ The GitHub previews are for evaluation. This checklist covers what to verify bef
 
 ## Signing and distribution
 
-- Decide whether to retain or migrate away from the preview signing certificate before a long-lived stable channel. Keep an owner-controlled release key and backup outside GitHub and shared CI.
-- A different key ordinarily requires a reinstall. Retain original SSH keys separately, export the connection profiles, and verify host fingerprints after reinstall. An export alone does not back up keys or trust. If using [Android signing lineage](https://developer.android.com/tools/apksigner), test the exact in-place upgrade across supported API levels before promising migration.
+- Starting with 0.7.0, keep using the owner-controlled release key. Keep it and its backup outside GitHub and shared CI.
+- A different key ordinarily requires a reinstall. Retain original SSH keys separately, export the connection profiles (and optionally routing/ports in 0.7.1 or later), and verify host fingerprints after reinstall. An export alone does not back up keys or trust. If using [Android signing lineage](https://developer.android.com/tools/apksigner), test the exact in-place upgrade across supported API levels before promising migration.
 - Verify the signed APK as a clean install and as an update on each supported signing path. Include both the APK checksum and certificate fingerprint, and verify the actual uploaded bytes.
 
 References: [Android VPN service and routing](https://developer.android.com/develop/connectivity/vpn) · [Android Views accessibility](https://developer.android.com/guide/topics/ui/accessibility/views/apps-views) · [Android native-library alignment](https://developer.android.com/guide/practices/page-sizes) · [Store readiness](DISTRIBUTION.md).

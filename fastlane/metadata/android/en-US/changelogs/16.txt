@@ -1,0 +1,1 @@
+Optional app routing, Direct apps, checked profiles and local SOCKS settings in profile backups. Choose which settings to import; old backups remain compatible. Credentials are excluded.

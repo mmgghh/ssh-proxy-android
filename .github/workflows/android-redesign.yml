@@ -1,7 +1,7 @@
-name: Android redesign verification
+name: Android preview verification
 on:
   push:
-    branches: [redesign-preview, backup-preview]
+    branches: [main, backup-preview]
   workflow_dispatch:
 permissions:
   contents: read
