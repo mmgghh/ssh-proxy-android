@@ -130,6 +130,10 @@ final class ConnectionDiagnostics {
                 targetStatus.setText(summary(target));
                 runStatus.setText("Checks complete. An open port does not verify SSH login or the host key.");
                 dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText("Close");
+                running=false;
+                Button run=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                run.setText("Run again");
+                run.setVisibility(View.VISIBLE);
             });
         },"ssh-connection-diagnostic");
         worker.setDaemon(true);
