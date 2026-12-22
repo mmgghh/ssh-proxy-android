@@ -679,6 +679,12 @@ public final class MainActivity extends Activity {
         ProfileBackup.DirectConfig direct=(flags&BACKUP_DIRECT)==0 ? null
             : new ProfileBackup.DirectConfig(routes().getBoolean(DIRECT_ENABLED,false),directChoices());
         ProfileBackup.Document snapshot=new ProfileBackup.Document(entries,direct);
+        List<String> optional=new ArrayList<>();
+        if ((flags&BACKUP_ROUTING)!=0) optional.add("app routing and checked profiles");
+        if ((flags&BACKUP_DIRECT)!=0) optional.add("Direct apps");
+        if ((flags&BACKUP_SOCKS)!=0) optional.add("local SOCKS5 configuration");
+        String contents=optional.isEmpty() ? "Includes profile names and SSH connections only."
+            : "Includes profile names, SSH connections, and: "+String.join(", ",optional)+".";
         new Thread(() -> {
             try {
                 byte[] json=ProfileBackup.writeDocument(snapshot);
@@ -701,7 +707,7 @@ public final class MainActivity extends Activity {
                 if (isDestroyed() || isFinishing()) return;
                 new AlertDialog.Builder(this).setTitle("Profiles exported")
                     .setMessage(entries.size()+" profile(s) saved in "+savedName+
-                        ". Find it in the location you chose in Android’s file picker. "+
+                        ". Find it in the location you chose in Android’s file picker. "+contents+" "+
                         "Keys, passwords, SOCKS5 passwords and saved server trust are not included.")
                     .setNegativeButton("Done",null)
                     .setPositiveButton("Open backup",(dialog,which) -> {
