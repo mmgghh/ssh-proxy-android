@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 preview
+
+- Redesign the connection dashboard and keep session controls accessible while scrolling.
+- Add guided destination, jump host and local SOCKS5 setup without removing the SSH command editor.
+- Add on-demand DNS/TCP reachability checks and contextual diagnostic guidance.
+- Add an in-app offline guide and clarify the saved filename and omissions of profile backups.
+
 ## 0.6.4 preview
 
 - Add optional authenticated SOCKS5 access on the phone for each active VPN profile.

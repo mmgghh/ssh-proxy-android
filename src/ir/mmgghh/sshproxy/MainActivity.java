@@ -1195,6 +1195,14 @@ public final class MainActivity extends Activity {
         label(form,TunnelService.trace.hasEvents()
             ? "Review the most recent SSH connection stages. The log excludes credentials. Use Tools → Check server for a DNS and TCP reachability test."
             : "No connection events yet. Try Tools → Check server before connecting, or start a connection to collect its SSH log.").setTextColor(TEXT_MUTED);
+        if (snapshot.contains("Host verification rejected or timed out"))
+            label(form,"Host verification: compare the displayed fingerprint with your trusted server information. Do not approve a changed key without checking it.").setTextColor(ACCENT);
+        if (snapshot.contains("Login was not accepted") || snapshot.contains("Private-key unlock failed"))
+            label(form,"Authentication: check the SSH username, authentication method, and key or password for the failing hop. A reachable port does not mean login will succeed.").setTextColor(ACCENT);
+        if (snapshot.contains("SSH connection did not complete") || snapshot.contains("negotiation failed"))
+            label(form,"Connection: check the network, endpoint and SSH port. A jump profile also requires the destination to be reachable from the jump server.").setTextColor(ACCENT);
+        if (snapshot.contains("Could not bind optional phone-local SOCKS5 port"))
+            label(form,"Local SOCKS5: choose a different local port if another profile or process already uses it.").setTextColor(ACCENT);
         TextView log = label(form,snapshot);
         log.setTextIsSelectable(true);
         log.setTypeface(android.graphics.Typeface.MONOSPACE);
