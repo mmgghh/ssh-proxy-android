@@ -1,0 +1,1 @@
+Redesigned dashboard, guided SSH and jump-host setup, server reachability checks, connection diagnostics, and offline help with screenshots.

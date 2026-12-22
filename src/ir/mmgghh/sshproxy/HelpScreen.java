@@ -94,7 +94,9 @@ final class HelpScreen {
         paragraph(socks,"VPN carries TCP and ordinary DNS, not general UDP. Local SOCKS5 only does not change Android routes. The optional VPN SOCKS5 listener binds to 127.0.0.1 and requires the profile’s generated login. It needs a unique local port per simultaneously active profile and is not exposed on the LAN.",16,ink);
 
         LinearLayout backup = section(body,"Profiles, backups, and private keys");
-        paragraph(backup,"Profile export includes connection settings, not keys, passwords, passphrases, host approvals, app selections, or local SOCKS credentials. Recheck routing and host fingerprints after importing. Keep a separate encrypted key backup before uninstalling or clearing app data.",16,ink);
+        paragraph(backup,"Tools → Export profiles saves profile names and SSH connections. You can also include app routing and checked profiles, Direct apps, or local SOCKS5 ports and add-on settings. Keep the file private: it can contain server names, usernames, and app package names.",16,ink);
+        paragraph(backup,"Disconnect before importing. Restoring each optional category, including Direct apps that bypass SSH, requires a separate choice. Existing profiles with the same name and SSH connection are updated only if you opt in. Import never starts a connection.",16,ink);
+        paragraph(backup,"Backups do not contain keys, key references, passwords, passphrases, host approvals, or SOCKS5 credentials. Keep a separate encrypted key backup before uninstalling or clearing app data.",16,ink);
 
         dialog.setContentView(shell);
         dialog.show();

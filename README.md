@@ -10,7 +10,7 @@ Maintained by [MG](https://github.com/mmgghh).
 
 - Route all apps, only selected apps, or all apps except those you select.
 - Connect directly or through one SSH jump host. Included apps stay blocked while SSH reconnects.
-- Save multiple profiles, export connection settings, and store encrypted private-key copies on the device.
+- Save multiple profiles, export connection settings and optional app routing, and store encrypted private-key copies on the device.
 - VPN mode carries TCP and ordinary DNS, not general UDP. It is not Android Always-on lockdown.
 
 ### Ordered profiles
@@ -27,7 +27,7 @@ An excluded app can explicitly use this proxy for TCP connections. Its other con
 
 ## Install
 
-Download the signed preview APK and checksum from [GitHub Releases](https://github.com/mmgghh/ssh-proxy-android/releases), or build it using the steps below. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
+Download the signed preview APK and checksum from [GitHub Releases](https://github.com/mmgghh/ssh-proxy-android/releases), or build it using the steps below. The repository does not track APKs or signing keys. To preserve profiles, install the update over the earlier build with the same signing key. Starting with 0.7.0, releases use the owner-controlled signing key; older previews with a different signature require a backed-up fresh installation. Review the [security notes](SECURITY.md) before sharing logs or using the preview for sensitive traffic.
 
 For update notifications from the official GitHub APKs, add this repository URL to [Obtainium](https://obtainium.imranr.dev/) and enable **Include prereleases**. See [distribution status](docs/DISTRIBUTION.md) for store listings and signing compatibility.
 
@@ -56,7 +56,7 @@ Use **Routing** on a profile to select **VPN: all apps**, **VPN: only selected a
 
 The app routes IPv4 and IPv6 TCP through the final SSH server, including when you use a jump host. The server must allow SSH TCP forwarding; it does not need a VPN service. Android's ordinary DNS queries to the configured resolvers (1.1.1.1 and 1.0.0.1) are converted to DNS over TCP through SSH. Other UDP, including QUIC and most voice or gaming media, is not forwarded. Resolving the SSH entry hostname itself uses the underlying network so the tunnel can reconnect; using an IP literal avoids that lookup. A resolver must be reachable over TCP from the SSH exit host. Only the Android-to-SSH segment is encrypted by SSH.
 
-Apps covered by the VPN remain routed into it during automatic SSH retries; traffic does not fall back to the regular network during that time. Apps outside the VPN scope always use their normal connection. This is not Android Always-on lockdown: explicitly disconnecting, revoking Android permission, force-stopping the app, or a terminal failure can return the device to normal routing. The old SOCKS-only mode remains available and does not change Android routes.
+Apps covered by the VPN remain routed into it during automatic SSH retries; traffic does not fall back to the regular network during that time. In ordered multi-profile VPN mode, only explicitly selected Direct apps bypass SSH; unmatched apps are blocked while the VPN is running. This is not Android Always-on lockdown: explicitly disconnecting, revoking Android permission, force-stopping the app, or a terminal failure can return the device to normal routing. The old SOCKS-only mode remains available and does not change Android routes.
 
 ## Guided setup and connection diagnosis
 
@@ -66,7 +66,9 @@ Open **Tools → Check server** (or the same button inside the profile editor) f
 
 ## Profiles and private key copies
 
-In **Tools**, use **Export profiles** to create a JSON backup and **Import profiles** to add it back. The file contains profile names, SSH hostnames and usernames, jump configuration, and SOCKS ports. It does not contain passwords, passphrases, keys, file references, saved host trust, or device-local routing selections. Import leaves existing profiles intact, skips duplicates, and renames a different profile if its name is already in use.
+In **Tools**, use **Export profiles** to create a JSON backup and **Import profiles** to add it back. Connection settings (names, SSH hostnames/usernames, SSH ports and jump configuration) are always included. Choose independently whether to include app routing (remembered mode, Include/Exclude package lists, checked profiles), Direct apps, and phone-local SOCKS settings (port and optional VPN SOCKS5 listener). Import has corresponding explicit choices, so a connection-only backup does not overwrite existing routing or silently enable Direct. Missing app packages stay in the saved lists for a later reinstall.
+
+Profile backups do **not** contain passwords, passphrases, private keys or file references, saved host trust, or generated local SOCKS5 credentials. Enabling an imported VPN SOCKS5 listener creates a fresh local credential for new profiles. Treat the JSON as private even without credentials: it can identify your servers and apps. Older version-1 JSON backups still import.
 
 In **Edit profile**, choose **Copy destination key into app** or **Copy jump host key into app**. Choose the private key in Android’s picker, then tap **Save**. The app preserves any encryption on the original key and additionally encrypts the stored copy with an app-specific key in Android KeyStore. It reads the stored copy without shared-storage permissions. For a profile created in an older build, **Copy existing key** migrates the previously selected file, if it is still accessible. Existing external references are otherwise unchanged.
 
@@ -91,6 +93,6 @@ The VPN packet bridge uses hev-socks5-tunnel 2.21.0 ([source and build](https://
 Run `tests/run-jvm.sh` with `JSCH_JAR`, `BCPROV_JAR`, and `JSON_JAR` pointing to the dependencies pinned in `tests/jvm-deps.sha256`. Use a JDK, Python with Paramiko, curl, and OpenSSH’s `ssh-keygen`. The suite covers profile parsing, key storage, DNS framing, local SOCKS authentication, host trust, jump forwarding, and reconnect.
 
 Run `tests/verify-apk.sh <apk> [expected-certificate-sha256]` with `readelf` (binutils) installed to verify the APK signature, 16 KiB ZIP and ELF alignment, launcher resources, native ABIs, and absence of debug mode. Test the Android service on a **disposable emulator**, not a phone with an active VPN: the instrumentation harness changes the emulator’s network settings. Verify the three routing modes, TCP/DNS, blocked UDP, a real SSH interruption, reconnect without direct fallback, and Disconnect. Run the test with `ANDROID_SERIAL=emulator-5554 tests/device/run-vpn.sh <apk>` using the same preview keystore and build-tools environment.
-For the preference UI check, use `tests/device/run-preferences.sh` with the disposable emulator, locally signed APK, and matching local test keystore. The harness replaces that emulator app instance’s saved test profiles.
+For the preference and backup UI checks, use `tests/device/run-preferences.sh` and `tests/device/run-backup.sh` with the disposable emulator, locally signed APK, and matching local test keystore. These harnesses replace that emulator app instance’s saved test profiles.
 
 [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Stable release checklist](docs/STABILITY.md)

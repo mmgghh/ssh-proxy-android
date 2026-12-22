@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 preview
+
+- Optionally preserve per-profile Include/Exclude rules, routing mode, checked profiles, Direct routing and local SOCKS settings in versioned JSON backups.
+- Choose separately what to restore, with backward compatibility for older connection-only backups.
+- Keep credentials and host trust out of portable backups.
+
 ## 0.7.0 preview
 
 - Redesign the connection dashboard and keep session controls accessible while scrolling.

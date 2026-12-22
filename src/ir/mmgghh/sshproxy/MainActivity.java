@@ -93,6 +93,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        if (b!=null) exportBackupFlags=b.getInt("export-backup-flags",0);
         vault = new AndroidKeyVault(this);
         localSocks = new LocalSocksSettings(this,vault);
         LinearLayout shell = new LinearLayout(this);
@@ -183,7 +184,7 @@ public final class MainActivity extends Activity {
         tools.getMenu().add(0,4,0,"Check server");
         tools.getMenu().add(0,1,1,"Diagnostics");
         tools.getMenu().add(0,2,2,"Export profiles");
-        tools.getMenu().add(0,3,3,"Import profiles");
+        tools.getMenu().add(0,3,3,"Import profiles").setEnabled(!importBlocked());
         tools.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: showDiagnostics(); return true;
@@ -608,38 +609,106 @@ public final class MainActivity extends Activity {
         for (Saved s : profiles) current.add(s.p);
         return current;
     }
+    private static final int BACKUP_ROUTING=1, BACKUP_DIRECT=2, BACKUP_SOCKS=4, BACKUP_MATCH=8;
+    private static final String[] EXPORT_BACKUP_OPTIONS={"App routing and profile selection",
+        "Direct apps (bypass SSH)", "Local SOCKS5 ports and add-ons"};
+    private static final String[] IMPORT_BACKUP_OPTIONS={"Restore app routing and profile selection",
+        "Restore Direct apps (bypass SSH)", "Restore local SOCKS5 ports and add-ons", "Update settings on matching profiles"};
+    private int exportBackupFlags;
+
+    private boolean importBlocked() {
+        return TunnelService.busy || TunnelService.pending!=null || TunnelService.pendingMulti!=null
+            || starting || consentProfile!=null || pendingMultiConsent!=null || connectionDialog!=null;
+    }
+    private boolean mayImport() {
+        if (isDestroyed() || isFinishing()) return false;
+        if (!importBlocked()) return true;
+        toast("Disconnect or cancel the pending connection before importing.");
+        return false;
+    }
+
     private void chooseBackup(boolean export) {
-        if (export && profiles.isEmpty()) { toast("No profiles to export."); return; }
-        Intent document = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+        if (!export) {
+            if (mayImport()) openBackupDocument(false);
+            return;
+        }
+        if (profiles.isEmpty()) { toast("No profiles to export."); return; }
+        backupOptions(true,"Names and SSH connections are always included. Options are off by default. "
+            +"No credentials or saved host trust are included. App lists and server details can be sensitive.",
+            Arrays.asList(0,1,2), flags -> { exportBackupFlags=flags; openBackupDocument(true); });
+    }
+    private void backupOptions(boolean export,String details,List<Integer> choices,
+                               java.util.function.IntConsumer onAccept) {
+        LinearLayout form=column();
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(form);
+        label(form,details).setTextColor(TEXT_MUTED);
+        List<CheckBox> boxes=new ArrayList<>();
+        for (int bit:choices) {
+            CheckBox box=new CheckBox(this);
+            box.setText((export ? EXPORT_BACKUP_OPTIONS : IMPORT_BACKUP_OPTIONS)[bit]);
+            box.setTextColor(TEXT_MAIN);
+            box.setMinHeight(dp(48));
+            form.addView(box); boxes.add(box);
+        }
+        new AlertDialog.Builder(this).setTitle(export ? "Export profiles" : "Import profiles")
+            .setView(scroll).setNegativeButton("Cancel",null)
+            .setPositiveButton(export ? "Choose location" : "Import",(dialog,which) -> {
+                int flags=0;
+                for (int i=0;i<choices.size();i++) if (boxes.get(i).isChecked()) flags|=1<<choices.get(i);
+                onAccept.accept(flags);
+            }).show();
+    }
+    private void openBackupDocument(boolean export) {
+        Intent document=new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
         document.addCategory(Intent.CATEGORY_OPENABLE);
         document.setType(export ? "application/json" : "*/*");
         if (export) document.putExtra(Intent.EXTRA_TITLE,BACKUP_NAME);
         startActivityForResult(document,export ? EXPORT_PROFILES : IMPORT_PROFILES);
     }
     private void exportProfiles(Uri destination) {
-        List<Profile> snapshot = currentProfiles();
+        int flags=exportBackupFlags; exportBackupFlags=0;
+        List<ProfileBackup.Entry> entries=new ArrayList<>();
+        for (Saved saved:profiles) {
+            ProfileBackup.Routing route=(flags&BACKUP_ROUTING)==0 ? null
+                : new ProfileBackup.Routing(rememberedMode(saved),chosenApps(saved,RoutePreference.INCLUDE),
+                    chosenApps(saved,RoutePreference.EXCLUDE),selectedProfiles.contains(saved.id));
+            boolean port=(flags&BACKUP_SOCKS)!=0;
+            entries.add(new ProfileBackup.Entry(saved.p,route,port ? localSocks.enabled(saved.id) : null,port));
+        }
+        ProfileBackup.DirectConfig direct=(flags&BACKUP_DIRECT)==0 ? null
+            : new ProfileBackup.DirectConfig(routes().getBoolean(DIRECT_ENABLED,false),directChoices());
+        ProfileBackup.Document snapshot=new ProfileBackup.Document(entries,direct);
+        List<String> optional=new ArrayList<>();
+        if ((flags&BACKUP_ROUTING)!=0) optional.add("app routing and checked profiles");
+        if ((flags&BACKUP_DIRECT)!=0) optional.add("Direct apps");
+        if ((flags&BACKUP_SOCKS)!=0) optional.add("local SOCKS5 configuration");
+        String contents=optional.isEmpty() ? "Includes profile names and SSH connections only."
+            : "Includes profile names, SSH connections, and: "+String.join(", ",optional)+".";
         new Thread(() -> {
-            try (OutputStream out = getContentResolver().openOutputStream(destination,"wt")) {
-                if (out == null) throw new IOException("Cannot open destination");
-                out.write(ProfileBackup.write(snapshot));
-                out.flush();
+            try {
+                byte[] json=ProfileBackup.writeDocument(snapshot);
+                if (json.length>ProfileBackup.MAX_BYTES) throw new IOException("Backup is too large");
+                try (OutputStream out=getContentResolver().openOutputStream(destination,"wt")) {
+                    if (out==null) throw new IOException("Cannot open destination");
+                    out.write(json); out.flush();
+                }
             } catch (Exception e) {
                 ui.post(() -> toast("Could not export profiles."));
                 return;
             }
-            String filename = BACKUP_NAME;
-            try (android.database.Cursor cursor = getContentResolver().query(destination,
+            String filename=BACKUP_NAME;
+            try (android.database.Cursor cursor=getContentResolver().query(destination,
                     new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)) {
-                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0))
-                    filename=cursor.getString(0);
+                if (cursor!=null && cursor.moveToFirst() && !cursor.isNull(0)) filename=cursor.getString(0);
             } catch (Exception ignored) { /* A provider need not expose a display name. */ }
             final String savedName=filename;
             ui.post(() -> {
                 if (isDestroyed() || isFinishing()) return;
                 new AlertDialog.Builder(this).setTitle("Profiles exported")
-                    .setMessage(snapshot.size()+" profile(s) saved in "+savedName+
-                        ". Find it in the location you chose in Android’s file picker. "+
-                        "Keys, passwords, app routing selections and saved server trust are not included.")
+                    .setMessage(entries.size()+" profile(s) saved in "+savedName+
+                        ". Find it in the location you chose in Android’s file picker. "+contents+" "+
+                        "Keys, passwords, SOCKS5 passwords and saved server trust are not included.")
                     .setNegativeButton("Done",null)
                     .setPositiveButton("Open backup",(dialog,which) -> {
                         try {
@@ -653,27 +722,185 @@ public final class MainActivity extends Activity {
         },"ssh-profile-export").start();
     }
     private void importProfiles(Uri source) {
+        if (!mayImport()) return;
         new Thread(() -> {
-            try (InputStream in = getContentResolver().openInputStream(source)) {
-                if (in == null) throw new IOException("Cannot open backup");
-                List<Profile> parsed = ProfileBackup.read(KeyVault.bounded(in,ProfileBackup.MAX_BYTES));
-                ui.post(() -> applyImport(parsed));
+            try (InputStream in=getContentResolver().openInputStream(source)) {
+                if (in==null) throw new IOException("Cannot open backup");
+                ProfileBackup.Document parsed=ProfileBackup.readDocument(KeyVault.bounded(in,ProfileBackup.MAX_BYTES));
+                ui.post(() -> reviewImport(parsed));
             } catch (Exception e) {
-                ui.post(() -> toast("Not a valid SSH Proxy profile backup. Nothing was imported."));
+                ui.post(() -> { if (!isDestroyed()) toast("Not a valid SSH Proxy profile backup. Nothing was imported."); });
             }
         },"ssh-profile-import").start();
     }
+    private void reviewImport(ProfileBackup.Document parsed) {
+        if (!mayImport()) return;
+        if (parsed.version==1) {
+            List<Profile> legacy=new ArrayList<>();
+            for (ProfileBackup.Entry item:parsed.entries) legacy.add(item.profile);
+            applyImport(legacy);
+            return;
+        }
+        boolean hasRoute=false,hasPort=false;
+        for (ProfileBackup.Entry item:parsed.entries) {
+            hasRoute|=item.routing!=null;
+            hasPort|=item.localPortIncluded || item.vpnLocalSocks!=null;
+        }
+        List<Integer> options=new ArrayList<>();
+        if (hasRoute) options.add(0);
+        if (parsed.direct!=null) options.add(1);
+        if (hasPort) options.add(2);
+        if (hasRoute || hasPort) options.add(3);
+        backupOptions(false,parsed.entries.size()+" profile(s) in this file. Matching profiles stay unchanged unless you select "
+            + "an option and allow updating them. Restoring Direct replaces your global Direct list and can bypass SSH. "
+            +"Restored add-ons use a locally generated password when none exists. Import never connects.",options,
+            flags -> applyDocumentImport(parsed,flags));
+    }
+
+    private static boolean sameConnection(Profile a,Profile b) {
+        return a.name.equalsIgnoreCase(b.name) && a.command.equals(b.command);
+    }
+    private static String importedName(String original,Collection<Saved> used) {
+        Set<String> names=new HashSet<>();
+        for (Saved saved:used) names.add(saved.p.name.toLowerCase(Locale.ROOT));
+        for (int copy=1;;copy++) {
+            String name=original;
+            if (copy>1) {
+                String suffix=" ("+copy+")";
+                int limit=Math.min(original.length(),80-suffix.length());
+                if (limit>0 && Character.isHighSurrogate(original.charAt(limit-1))) limit--;
+                name=original.substring(0,limit)+suffix;
+            }
+            if (!names.contains(name.toLowerCase(Locale.ROOT))) return name;
+        }
+    }
+
+    private void applyDocumentImport(ProfileBackup.Document parsed,int flags) {
+        if (!mayImport()) return;
+        List<Saved> prior=new ArrayList<>(profiles), planned=new ArrayList<>(profiles);
+        Set<String> selected=new HashSet<>(selectedProfiles), processed=new HashSet<>(), fresh=new HashSet<>();
+        Map<String,Boolean> socks=new LinkedHashMap<>();
+        SharedPreferences routePrefs=routes();
+        SharedPreferences.Editor routeChange=routePrefs.edit();
+        Set<String> changedRouteKeys=new HashSet<>();
+        int updated=0;
+        try {
+            for (ProfileBackup.Entry item:parsed.entries) {
+                Profile incoming=item.profile;
+                int at=-1;
+                for (int n=0;n<planned.size();n++) {
+                    if (sameConnection(planned.get(n).p,incoming)) { at=n; break; }
+                }
+                boolean inferredCopy=false;
+                if (at<0) for (int n=0;n<planned.size();n++) {
+                    Saved candidate=planned.get(n);
+                    if (candidate.p.command.equals(incoming.command)
+                        && candidate.p.name.equalsIgnoreCase(importedName(incoming.name,planned.subList(0,n)))
+                        && !candidate.p.name.equalsIgnoreCase(incoming.name)) { inferredCopy=true; break; }
+                }
+                if (inferredCopy) continue;
+                boolean isNew=at<0;
+                if (!isNew && (flags&BACKUP_MATCH)==0) continue;
+                Saved old=isNew ? null : planned.get(at);
+                if (old!=null && !processed.add(old.id)) continue;
+                boolean useRoute=(flags&BACKUP_ROUTING)!=0 && item.routing!=null;
+                boolean usePort=(flags&BACKUP_SOCKS)!=0 && item.localPortIncluded;
+                boolean useSocks=(flags&BACKUP_SOCKS)!=0 && item.vpnLocalSocks!=null;
+                if (!isNew && !useRoute && !usePort && !useSocks) continue;
+                int port=usePort ? incoming.localPort : isNew ? ProfileBackup.DEFAULT_LOCAL_PORT : old.p.localPort;
+                Profile result=Profile.parse(isNew ? importedName(incoming.name,planned) : old.p.name,incoming.command,Integer.toString(port));
+                Saved target=isNew ? new Saved(result,"",false,"",false)
+                    : new Saved(old.id,result,old.destKey,old.destPassphrase,old.jumpKey,old.jumpPassphrase);
+                if (isNew) {
+                    if (planned.size()>=ProfileBackup.MAX_PROFILES) throw new IllegalArgumentException("Import would exceed "+ProfileBackup.MAX_PROFILES+" profiles.");
+                    planned.add(target); fresh.add(target.id); processed.add(target.id);
+                } else {
+                    planned.set(at,target); updated++;
+                }
+                if (useRoute) {
+                    ProfileBackup.Routing r=item.routing;
+                    String mode=RoutePreference.remembered(target.id);
+                    String inc=RoutePreference.selected(target.id,RoutePreference.INCLUDE);
+                    String exc=RoutePreference.selected(target.id,RoutePreference.EXCLUDE);
+                    Collections.addAll(changedRouteKeys,mode,inc,exc,DASHBOARD_SELECTION);
+                    routeChange.putInt(mode,r.mode).putStringSet(inc,new HashSet<>(r.included))
+                        .putStringSet(exc,new HashSet<>(r.excluded));
+                    if (r.selected) selected.add(target.id); else selected.remove(target.id);
+                }
+                if (useSocks) socks.put(target.id,item.vpnLocalSocks);
+            }
+            if (selected.size()>MultiVpnBridge.MAX_PROFILES)
+                throw new IllegalArgumentException("Too many profiles would be checked. Uncheck some current profiles, or import without app routing.");
+        } catch (IllegalArgumentException e) { toast(e.getMessage()); return; }
+        if (changedRouteKeys.contains(DASHBOARD_SELECTION)) routeChange.putStringSet(DASHBOARD_SELECTION,selected);
+        if ((flags&BACKUP_DIRECT)!=0 && parsed.direct!=null) {
+            Collections.addAll(changedRouteKeys,DIRECT_ENABLED,DIRECT_APPS);
+            routeChange.putBoolean(DIRECT_ENABLED,parsed.direct.enabled)
+                .putStringSet(DIRECT_APPS,new HashSet<>(parsed.direct.packages));
+        }
+        if (fresh.isEmpty() && updated==0 && changedRouteKeys.isEmpty()) { toast("No new profiles to import."); return; }
+
+        Map<String,Boolean> oldSocks=new LinkedHashMap<>();
+        Map<String,?> oldRoutes=routePrefs.getAll();
+        boolean profileAttempt=false,routeAttempt=false;
+        try {
+            for (Map.Entry<String,Boolean> option:socks.entrySet()) {
+                oldSocks.put(option.getKey(),localSocks.enabled(option.getKey()));
+                localSocks.setEnabled(option.getKey(),option.getValue());
+            }
+            if (!fresh.isEmpty() || updated>0) {
+                profiles.clear(); profiles.addAll(planned);
+                profileAttempt=true;
+                if (!saveProfiles()) throw new IOException("Could not save profiles");
+            }
+            if (!changedRouteKeys.isEmpty()) {
+                routeAttempt=true;
+                if (!routeChange.commit()) throw new IOException("Could not save routing");
+            }
+        } catch (IOException | RuntimeException e) {
+            boolean restored=true;
+            if (routeAttempt) restored=restoreImportedRoutes(routePrefs,oldRoutes,changedRouteKeys);
+            if (profileAttempt) {
+                profiles.clear(); profiles.addAll(prior);
+                restored=saveProfiles() && restored;
+            }
+            for (Map.Entry<String,Boolean> option:oldSocks.entrySet()) try {
+                if (fresh.contains(option.getKey())) localSocks.forget(option.getKey());
+                else localSocks.setEnabled(option.getKey(),option.getValue());
+            } catch (LocalSocksSettings.CredentialError ignored) { restored=false; }
+            toast(restored ? "Could not import settings. Your previous profiles and routing were kept."
+                : "Could not finish import or restore all settings. Review routing and SOCKS5 before connecting.");
+            return;
+        }
+        selectedProfiles.clear(); selectedProfiles.addAll(selected);
+        redraw();
+        toast("Imported "+fresh.size()+" new profile(s), updated "+updated+". No connection was started.");
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean restoreImportedRoutes(SharedPreferences preferences,Map<String,?> previous,Set<String> keys) {
+        SharedPreferences.Editor restore=preferences.edit();
+        for (String key:keys) {
+            Object value=previous.get(key);
+            if (value instanceof Integer) restore.putInt(key,(Integer)value);
+            else if (value instanceof Boolean) restore.putBoolean(key,(Boolean)value);
+            else if (value instanceof Set) restore.putStringSet(key,new HashSet<>((Set<String>)value));
+            else restore.remove(key);
+        }
+        return restore.commit();
+    }
+
     private void applyImport(List<Profile> parsed) {
-        if (isDestroyed()) return;
+        if (!mayImport()) return;
         List<Profile> additions;
-        try { additions = ProfileBackup.mergeNew(currentProfiles(),parsed); }
+        try { additions=ProfileBackup.mergeNew(currentProfiles(),parsed); }
         catch (IllegalArgumentException e) { toast(e.getMessage()); return; }
         if (additions.isEmpty()) { toast("No new profiles to import."); return; }
-        int before = profiles.size();
-        for (Profile p : additions) profiles.add(new Saved(p,"",false,"",false));
-        if (!saveProfiles()) { profiles.subList(before,profiles.size()).clear(); return; }
+        int before=profiles.size();
+        for (Profile p:additions) profiles.add(new Saved(p,"",false,"",false));
+        if (!saveProfiles()) { profiles.subList(before,profiles.size()).clear(); saveProfiles(); return; }
         redraw();
-        toast("Imported " + additions.size() + " profile(s). Add credentials before connecting.");
+        toast("Imported "+additions.size()+" profile(s). Add credentials before connecting.");
     }
 
     private void edit(int index) {
@@ -839,12 +1066,12 @@ public final class MainActivity extends Activity {
             String name = app.activityInfo.packageName;
             if (!name.equals(getPackageName())) labels.put(name,app.loadLabel(pm).toString());
         }
+        for (String pkg:selected) labels.putIfAbsent(pkg,"Unavailable app");
         List<String> packages = new ArrayList<>(labels.keySet());
         packages.sort((a,b) -> {
             int byName = labels.get(a).compareToIgnoreCase(labels.get(b));
             return byName != 0 ? byName : a.compareTo(b);
         });
-        selected.retainAll(labels.keySet());
         LinearLayout form=column();
         EditText search=field(form,"Find an app","",TEXT);
         search.setHint("App name or package");
@@ -919,6 +1146,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        out.putInt("export-backup-flags",exportBackupFlags);
         if (pendingMultiConsent!=null) {
             out.putInt("multi-consent-count",pendingMultiConsent.profiles.length);
             out.putStringArrayList("multi-consent-direct",new ArrayList<>(pendingMultiConsent.apps[0].directPackages));
